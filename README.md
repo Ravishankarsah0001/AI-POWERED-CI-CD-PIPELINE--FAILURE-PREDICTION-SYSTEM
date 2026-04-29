@@ -25,6 +25,7 @@ This project predicts whether a CI/CD pipeline will fail based on key metrics li
 
 **Key Capabilities:**
 - ✅ **Manual Predictions** – Input pipeline metrics to get instant failure probability
+- ✅ **Why This Prediction?** – Human-readable explanation bullets + a computed root cause
 - ✅ **GitHub Integration** – Analyze real workflow runs from any public GitHub repository
 - ✅ **Interactive Dashboard** – View predictions, history, and model statistics
 - ✅ **Smart Suggestions** – Get actionable recommendations based on risk factors
@@ -37,13 +38,15 @@ This project predicts whether a CI/CD pipeline will fail based on key metrics li
 ### 1. **Manual Prediction**
 - Input raw pipeline metrics (errors, warnings, dependencies, install steps)
 - Get instant failure probability with visual risk breakdown
-- Receive context-aware suggestions for improvement
+- See **"Why this prediction?"** explanation bullets
+- Get a **root cause** label (weighted priority across errors/warnings/deps/complexity)
+- Receive context-aware suggestions (now includes recommended **action**)
 
 ### 2. **GitHub Integration**
 - Fetch the latest 10 workflow runs from any GitHub repository
 - Automatically map workflow conclusions to pipeline features
 - Predict failure probability for each run
-- Optional GitHub token for higher API rate limits
+- Optional GitHub token (passed in request body / UI field) for higher API rate limits
 
 ### 3. **Dashboard**
 - User authentication (simple username-based login)
@@ -53,11 +56,11 @@ This project predicts whether a CI/CD pipeline will fail based on key metrics li
 - Real-time summary statistics
 
 ### 4. **Suggestions Engine**
-Provides multi-level insights:
-- 🔴 **Critical** – High-risk factors that require immediate attention
-- 🟠 **Warning** – Moderate concerns to address
-- 🔵 **Info** – Helpful tips for optimization
-- 🟢 **Success** – Positive indicators
+Provides multi-level insights (each suggestion includes an `action` field):
+- 🔴 **High** – Highest priority issues (e.g. critical errors)
+- 🟠 **Medium** – Important issues (e.g. many warnings, moderate risk)
+- 🟡 **Low** – Optimization / complexity concerns
+- 🟢 **Success** – Healthy pipeline message
 
 ---
 
@@ -83,6 +86,7 @@ AI-CICD-PREDICTION/
 ├── README.md                       # This file
 │
 ├── app/
+│   ├── __init__.py                 # Marks app as a Python package
 │   ├── app.py                      # Flask routes and main logic
 │   ├── database.py                 # Database initialization & queries
 │   ├── static/
@@ -169,6 +173,12 @@ Start the Flask development server:
 python run.py
 ```
 
+Alternative (module run):
+
+```bash
+python -m app.app
+```
+
 Output:
 ```
 ==================================================
@@ -208,10 +218,10 @@ Open your browser and visit: **http://127.0.0.1:5000**
 3. Click **Analyze**
 4. View predictions for the latest 10 workflow runs
 
-**Note:** Optional GitHub token increases API rate limits. Set it as an environment variable:
-```bash
-export GITHUB_TOKEN=your_github_token_here
-```
+**Note:** Optional GitHub token increases API rate limits.
+
+- In the UI: paste a token into the **Token** field.
+- Via API: send `token` in the JSON body (see `/github_predict` below).
 
 ---
 
@@ -236,10 +246,39 @@ export GITHUB_TOKEN=your_github_token_here
   }
   ```
 
+   **Response (example):**
+   ```json
+   {
+      "prediction": 1,
+      "probability": 0.8423,
+      "alert": "FAILURE RISK",
+      "root_cause": "Warnings",
+      "explanation": [
+         "Too many warnings indicate unstable pipeline"
+      ],
+      "breakdown": {
+         "error_risk": 33.3,
+         "warning_risk": 75.0,
+         "complexity_risk": 41.7,
+         "history_risk": 84.2
+      },
+      "suggestions": [
+         {
+            "level": "medium",
+            "icon": "🟠",
+            "title": "Moderate Risk",
+            "message": "84% failure probability.",
+            "action": "Review warnings and dependencies"
+         }
+      ]
+   }
+   ```
+
 - **`/github_predict`** `[POST]` – GitHub-based prediction
   ```json
   {
-    "repo": "owner/repo"
+      "repo": "owner/repo",
+      "token": "ghp_... (optional)"
   }
   ```
 
@@ -319,19 +358,13 @@ The failure risk alert is triggered when `probability >= 0.5`:
 - `THRESHOLD = 0.5`
 
 ### Suggestions Levels
+Suggestion generation lives in `src/predict.py` and returns a list of objects with:
+- `level` (`high`, `medium`, `low`, `success`)
+- `title`, `message`, and `action`
 
-Thresholds for suggestion triggers (in `src/predict.py`):
-
-| Metric | Level | Threshold |
-|--------|-------|-----------|
-| Error Count | Critical | ≥ 5 errors |
-| Error Count | Warning | 3–4 errors |
-| Warning Count | Warning | ≥ 5 warnings |
-| Dependencies | Warning | ≥ 50 downloads |
-| Dependencies | Info | 30–49 downloads |
-| Overall Probability | Critical | ≥ 80% |
-| Overall Probability | Warning | 50–79% |
-| Overall Probability | Success | < 20% |
+Notes:
+- “High Failure Risk” is intentionally gated to reduce duplication (only triggers when `probability > 0.85` **and** `error_count >= 5`).
+- `probability` is returned with **4 decimal places** for smoother UI display.
 
 ### GitHub Integration
 
@@ -416,9 +449,14 @@ User Input (Pipeline Metrics)
 Error: GitHub API rate limit exceeded
 ```
 **Solution:** Set your GitHub token:
-```bash
-export GITHUB_TOKEN=your_token_here
-```
+Use the GitHub tab **Token** input (recommended), or send `token` in the `/github_predict` request body.
+
+---
+
+## 🔐 Security Notes
+
+- Never commit tokens / PATs to git.
+- This repo’s `.gitignore` intentionally ignores `github_pat_*` and common token filename patterns.
 
 ### Port Already in Use
 ```
