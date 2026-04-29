@@ -25,8 +25,11 @@ def get_token_for_repo(repo):
 # -----------------------------
 # HEADERS (HYBRID)
 # -----------------------------
-def _headers(repo=None):
-    token = get_token_for_repo(repo)
+def _headers(repo=None, token=None):
+    token = token or get_token_for_repo(repo)
+
+    # 🔍 DEBUG LOG (ADD HERE)
+    print(f"[DEBUG] Repo: {repo} | Token: {'YES' if token else 'NO'}")
 
     # Private repo → use token
     if token:
@@ -44,9 +47,9 @@ def _headers(repo=None):
 # -----------------------------
 # FETCH WORKFLOW RUNS
 # -----------------------------
-def get_latest_workflow_runs(repo):
+def get_latest_workflow_runs(repo, token=None):
     try:
-        headers = _headers(repo)
+        headers = _headers(repo, token)
 
         url = f"{GITHUB_API}/repos/{repo}/actions/runs?per_page=20"
         response = requests.get(url, headers=headers, timeout=10)
@@ -74,9 +77,9 @@ def get_latest_workflow_runs(repo):
 # -----------------------------
 # FETCH LOGS
 # -----------------------------
-def get_workflow_logs(repo, run_id):
+def get_workflow_logs(repo, run_id, token=None):
     try:
-        headers = _headers(repo)
+        headers = _headers(repo, token)
 
         url = f"{GITHUB_API}/repos/{repo}/actions/runs/{run_id}/logs"
         response = requests.get(url, headers=headers, timeout=10)
@@ -147,7 +150,7 @@ def parse_logs(log):
         log.count("installation failed")
     )
 
-    has_git_clone = 1 if "cloning into" in log else 1
+    has_git_clone = 1 if "cloning into" in log else 0
 
     return {
         "error_count": min(error_count, 10),
@@ -162,7 +165,7 @@ def parse_logs(log):
 # -----------------------------
 # FEATURE EXTRACTION
 # -----------------------------
-def extract_features_from_runs(runs, repo):
+def extract_features_from_runs(runs, repo, token=None):
     results = []
 
     failure_ratio = sum(
@@ -181,11 +184,11 @@ def extract_features_from_runs(runs, repo):
 
         # Smart sampling
         if conclusion in ["failure", "timed_out", "cancelled"]:
-            log_zip = get_workflow_logs(repo, run_id)
+            log_zip = get_workflow_logs(repo, run_id, token)
             log_text = extract_log_text(log_zip) if log_zip else ""
 
-        elif i < 2:
-            log_zip = get_workflow_logs(repo, run_id)
+        elif i < 3:
+            log_zip = get_workflow_logs(repo, run_id, token)
             log_text = extract_log_text(log_zip) if log_zip else ""
 
         parsed = parse_logs(log_text)

@@ -167,6 +167,25 @@ function showResult(data) {
       </div>`;
     list.appendChild(div);
   });
+
+  // -----------------------------
+  // 🔍 EXPLANATION RENDER (NEW)
+  // -----------------------------
+  const explanationBox = document.getElementById("explanation-box");
+  if (explanationBox) {
+    if (data.explanation && data.explanation.length > 0) {
+      explanationBox.innerHTML = data.explanation
+        .map(e => `
+  <div style="display:flex; gap:8px; align-items:flex-start;">
+    <span style="color:#f59e0b;">●</span>
+    <span>${e}</span>
+  </div>
+`)
+        .join("");
+    } else {
+      explanationBox.innerHTML = "<div>Pipeline looks stable.</div>";
+    }
+  }
 }
 
 function setBar(id, value) {

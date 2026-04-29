@@ -76,8 +76,13 @@ X_train, X_test, y_train, y_test = train_test_split(
 # -----------------------------
 models = {
     "Random Forest": RandomForestClassifier(
-        n_estimators=150,
-        max_depth=8,
+        n_estimators=350,
+        max_depth=14,
+        min_samples_split=6,
+        min_samples_leaf=2,
+        max_features="sqrt",
+        class_weight="balanced",
+        bootstrap=True,
         random_state=42
     ),
 
@@ -87,6 +92,8 @@ models = {
 
     "Decision Tree": DecisionTreeClassifier(
         max_depth=6,
+        min_samples_split=10,
+        min_samples_leaf=4,
         random_state=42
     ),
 

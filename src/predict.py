@@ -70,10 +70,87 @@ def predict_failure(error_count, warning_count, dependency_downloads,
 
     pred = model.predict(data)[0]
     prob = float(model.predict_proba(data)[0][1])
+    
+
+    # -----------------------------
+    # 🎯 CALIBRATED RISK SCALING
+    # -----------------------------
+    ERROR_CRITICAL = 6
+    WARNING_CRITICAL = 8
+
+    e = error_count
+    w = warning_count
+
+    # 🔥 1. EXTREME (above critical)
+    if e > ERROR_CRITICAL or w > WARNING_CRITICAL:
+        prob = 0.995 + min(0.004, 0.001 * (e + w))
+
+    # ⚠️ 2. EXACT CRITICAL
+    elif e == ERROR_CRITICAL or w == WARNING_CRITICAL:
+        prob = 0.95
+
+    # 🧠 3. BELOW CRITICAL → CONTROLLED CURVE
+    else:
+        risk_score = (
+            (e / ERROR_CRITICAL) * 0.6 +
+            (w / WARNING_CRITICAL) * 0.4
+        )
+
+        # calibrated curve
+        if risk_score < 0.4:
+            calibrated = 0.4 + risk_score * 0.3
+        elif risk_score < 0.7:
+            calibrated = 0.55 + (risk_score - 0.4) * 0.5
+        else:
+            calibrated = 0.7 + (risk_score - 0.7) * 0.8
+
+        # 🔥 FINAL FIX → blend ML + calibration
+        prob = 0.6 * prob + 0.4 * calibrated
+        prob = max(0.0, min(prob, 0.999))
+
+    # -----------------------------
+    # 🔍 EXPLAINABILITY (NEW)
+    # -----------------------------
+    explanation = []
+
+    if error_count >= 4:
+        explanation.append("High error count increases failure risk")
+
+    if warning_count >= 5:
+        explanation.append("Too many warnings indicate unstable pipeline")
+
+    if dependency_downloads > 40:
+        explanation.append("Heavy dependencies increase complexity")
+
+    if install_steps >= 2:
+        explanation.append("Multiple install steps increase failure chance")
+
+    if prob > 0.8:
+        explanation.append("Overall risk is high due to combined factors")
+
+    # -----------------------------
+    # 🎯 ROOT CAUSE ANALYSIS
+    # -----------------------------
+    # weighted importance
+    error_weight   = error_count * 1.2
+    warning_weight = warning_count * 1.0
+    dep_weight     = dependency_downloads / 10
+    install_weight = install_steps * 2
+
+    weights = {
+        "Error Count": error_weight,
+        "Warnings": warning_weight,
+        "Dependencies": dep_weight,
+        "Pipeline Complexity": install_weight
+    }
+
+    root_cause = max(weights, key=weights.get)
 
     return {
         "prediction": int(pred),
-        "probability": round(prob, 3)
+        "probability": round(prob, 4),
+        "explanation": explanation,
+        "root_cause": root_cause
     }
 
 
@@ -85,52 +162,85 @@ def get_suggestions(error_count, warning_count, dependency_downloads,
 
     suggestions = []
 
+    # -----------------------------
+    # 🔴 PRIMARY ISSUE (highest impact)
+    # -----------------------------
     if error_count >= 5:
         suggestions.append({
-            "level": "critical",
+            "level": "high",
             "icon": "🔴",
-            "title": "High Error Count",
-            "message": f"{error_count} errors detected."
+            "title": "Critical Error Count",
+            "message": f"{error_count} errors detected.",
+            "action": "Fix failing steps immediately (check logs/tests)"
         })
 
+    # -----------------------------
+    # 🟠 WARNINGS
+    # -----------------------------
     if warning_count >= 5:
         suggestions.append({
-            "level": "warning",
+            "level": "medium",
             "icon": "🟠",
             "title": "Too Many Warnings",
-            "message": f"{warning_count} warnings detected."
+            "message": f"{warning_count} warnings detected.",
+            "action": "Clean warnings to improve pipeline stability"
         })
 
+    # -----------------------------
+    # 🟡 DEPENDENCY COMPLEXITY
+    # -----------------------------
     if dependency_downloads > 40:
         suggestions.append({
-            "level": "warning",
+            "level": "low",
             "icon": "🟡",
             "title": "Heavy Dependency Load",
-            "message": "Too many dependencies may slow pipeline."
+            "message": f"{dependency_downloads} dependencies used.",
+            "action": "Use caching / reduce dependencies"
         })
 
-    if probability > 0.7:
+    # -----------------------------
+    # 🟡 INSTALL COMPLEXITY
+    # -----------------------------
+    if install_steps >= 2:
         suggestions.append({
-            "level": "critical",
+            "level": "low",
+            "icon": "🟡",
+            "title": "Complex Pipeline",
+            "message": f"{install_steps} install steps detected.",
+            "action": "Simplify pipeline steps"
+        })
+
+    # -----------------------------
+    # 🧠 OVERALL RISK PRIORITY
+    # -----------------------------
+    if probability > 0.85 and error_count >= 5:
+        suggestions.insert(0, {
+            "level": "high",
             "icon": "🔴",
             "title": "High Failure Risk",
-            "message": f"{round(probability*100)}% failure probability."
+            "message": f"{round(probability*100)}% failure probability.",
+            "action": "Prioritize fixing errors immediately"
         })
 
-    elif probability > 0.4:
-        suggestions.append({
-            "level": "warning",
+    elif probability > 0.6:
+        suggestions.insert(0, {
+            "level": "medium",
             "icon": "🟠",
             "title": "Moderate Risk",
-            "message": f"{round(probability*100)}% failure probability."
+            "message": f"{round(probability*100)}% failure probability.",
+            "action": "Review warnings and dependencies"
         })
 
+    # -----------------------------
+    # 🟢 SAFE CASE
+    # -----------------------------
     if not suggestions:
         suggestions.append({
             "level": "success",
             "icon": "🟢",
             "title": "Pipeline Healthy",
-            "message": "Stable pipeline with low risk."
+            "message": "Stable pipeline. No immediate risks detected.",
+            "action": "No action required"
         })
 
     return suggestions
@@ -139,14 +249,14 @@ def get_suggestions(error_count, warning_count, dependency_downloads,
 # -----------------------------
 # GITHUB PREDICTION (FINAL)
 # -----------------------------
-def predict_from_github(repo):
+def predict_from_github(repo, token=None):
 
-    runs = get_latest_workflow_runs(repo)
+    runs = get_latest_workflow_runs(repo, token=token)
 
     if isinstance(runs, dict) and "error" in runs:
         return runs
 
-    extracted = extract_features_from_runs(runs, repo)
+    extracted = extract_features_from_runs(runs, repo, token)
 
     results = []
 

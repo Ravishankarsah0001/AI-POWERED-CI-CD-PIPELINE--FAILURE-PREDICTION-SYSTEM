@@ -85,6 +85,8 @@ def predict():
             "prediction":   pred,
             "probability":  prob,
             "alert":        alert,
+            "explanation":  result.get("explanation", []),
+            "root_cause":   result.get("root_cause", "Unknown"),
             "breakdown": {
                 "error_risk":       round(min(error_count / 6, 1) * 100, 1),
                 "warning_risk":     round(min(warning_count / 8, 1) * 100, 1),
