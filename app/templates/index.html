@@ -16,10 +16,12 @@
     <a class="nav-item"        onclick="showTab('analytics')">📊 Analytics</a>
     <a class="nav-item"        onclick="showTab('history')">📋 History</a>
     <a class="nav-item"        onclick="showTab('github')">🌐 GitHub</a>
+    <a class="nav-item"        onclick="showTab('jenkins')">🔧 Jenkins</a>
     <a class="nav-item"        onclick="showTab('models')">🤖 Models</a>
   </nav>
   <div class="sidebar-footer">
     <span>👤 {{ username }}</span>
+    <a href="/change-password" style="color:var(--muted);">🔐 Password</a>
     <a href="/logout">Logout</a>
   </div>
 </div>
@@ -254,71 +256,83 @@
   <div id="tab-github" class="tab">
     <div class="page-header">
       <h1>🌐 GitHub Prediction</h1>
-      <p>Analyse public & private GitHub repositories' workflow runs</p>
+      <p>Analyse GitHub Actions workflow runs — fetches real logs for feature extraction</p>
     </div>
-
     <div class="card" style="margin-bottom:20px;">
       <h3>Repository Analysis</h3>
-      <div class="github-input-row" style="display:flex; flex-direction:column; gap:10px;">
-
-        <!-- Repo Input -->
+      <div style="display:flex; flex-direction:column; gap:10px;">
         <label>Repository</label>
-        <input id="repo"
-              placeholder="owner/repo (e.g. tensorflow/tensorflow)">
-
-        <!-- 🔥 NEW: Token Input -->
-        <label>GitHub Token (optional)</label>
-        <input id="token"
-              type="password"
-              placeholder="Required only for private repositories">
-
-        <!-- Buttons -->
+        <input id="repo" placeholder="owner/repo (e.g. tensorflow/tensorflow)">
+        <label>GitHub Token (optional — for private repos / higher rate limits)</label>
+        <input id="token" type="password" placeholder="ghp_...">
         <div style="display:flex; gap:10px;">
-          <button class="btn-primary" onclick="predictGitHub()">
-          🔍 Analyse Repo
-          </button>
-
-          <!-- Optional: Show/Hide Token -->
-          <button class="btn-secondary" onclick="toggleToken(this)">
-            👁 Show
-          </button>
+          <button class="btn-primary" onclick="predictGitHub()">🔍 Analyse Repo</button>
+          <button class="btn-secondary" onclick="toggleToken(this)">👁 Show Token</button>
         </div>
-
       </div>
       <div id="github-result" style="margin-top:14px; font-size:0.95rem;"></div>
     </div>
-
     <div id="github-charts" style="display:none;">
       <div class="charts-grid">
-        <div class="card">
-          <h3>📈 Run Failure Probability</h3>
-          <!-- ✅ FIX: fixed-height wrapper -->
-          <div class="chart-wrap">
-            <canvas id="githubTrendChart"></canvas>
-          </div>
-        </div>
-        <div class="card">
-          <h3>🍩 Run Status Breakdown</h3>
-          <div class="chart-wrap">
-            <canvas id="githubDoughnutChart"></canvas>
-          </div>
-        </div>
+        <div class="card"><h3>📈 Run Failure Probability</h3><div class="chart-wrap"><canvas id="githubTrendChart"></canvas></div></div>
+        <div class="card"><h3>🍩 Run Status Breakdown</h3><div class="chart-wrap"><canvas id="githubDoughnutChart"></canvas></div></div>
       </div>
-
       <div class="card" style="margin-top:20px;">
         <h3>📋 Workflow Run Details</h3>
         <div class="history-table-wrap">
           <table class="history-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Run Name</th>
-                <th>GitHub Status</th>
-                <th>Failure Probability</th>
-                <th>AI Prediction</th>
-              </tr>
-            </thead>
+            <thead><tr><th>#</th><th>Run Name</th><th>GitHub Status</th><th>Failure Probability</th><th>AI Prediction</th><th>Root Cause</th></tr></thead>
             <tbody id="github-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ JENKINS TAB ══════════════ -->
+  <div id="tab-jenkins" class="tab">
+    <div class="page-header">
+      <h1>🔧 Jenkins Prediction</h1>
+      <p>Connect to your Jenkins instance and analyse build history with real log parsing</p>
+    </div>
+    <div class="card" style="margin-bottom:20px;">
+      <h3>Jenkins Connection</h3>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:14px;">
+        <div>
+          <label style="font-size:0.78rem;color:var(--muted);display:block;margin-bottom:5px;">Jenkins URL</label>
+          <input id="jk-url" placeholder="http://localhost:8080" style="width:100%;">
+        </div>
+        <div>
+          <label style="font-size:0.78rem;color:var(--muted);display:block;margin-bottom:5px;">Job Name (or Folder/Job)</label>
+          <input id="jk-job" placeholder="my-pipeline" style="width:100%;">
+        </div>
+        <div>
+          <label style="font-size:0.78rem;color:var(--muted);display:block;margin-bottom:5px;">Username (optional)</label>
+          <input id="jk-user" placeholder="admin" style="width:100%;">
+        </div>
+        <div>
+          <label style="font-size:0.78rem;color:var(--muted);display:block;margin-bottom:5px;">API Token (optional)</label>
+          <input id="jk-token" type="password" placeholder="Jenkins API token" style="width:100%;">
+        </div>
+      </div>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <button class="btn-primary" onclick="predictJenkins()">🔧 Analyse Builds</button>
+        <button class="btn-secondary" onclick="testJenkins()">🔌 Test Connection</button>
+        <span id="jk-status" style="font-size:0.84rem; color:var(--muted);"></span>
+      </div>
+      <div id="jenkins-result" style="margin-top:14px; font-size:0.95rem;"></div>
+    </div>
+    <div id="jenkins-charts" style="display:none;">
+      <div class="charts-grid">
+        <div class="card"><h3>📈 Build Failure Probability</h3><div class="chart-wrap"><canvas id="jenkinsTrendChart"></canvas></div></div>
+        <div class="card"><h3>🍩 Build Status Breakdown</h3><div class="chart-wrap"><canvas id="jenkinsDoughnutChart"></canvas></div></div>
+      </div>
+      <div class="card" style="margin-top:20px;">
+        <h3>📋 Build Details</h3>
+        <div class="history-table-wrap">
+          <table class="history-table">
+            <thead><tr><th>#</th><th>Build</th><th>Status</th><th>Failure Probability</th><th>AI Prediction</th><th>Root Cause</th></tr></thead>
+            <tbody id="jenkins-tbody"></tbody>
           </table>
         </div>
       </div>
@@ -329,61 +343,43 @@
   <div id="tab-models" class="tab">
     <div class="page-header">
       <h1>🤖 Model Performance</h1>
-      <p>Comparison of all trained ML models</p>
+      <p>Comparison of all trained ML models + Matplotlib/Seaborn diagnostic charts</p>
     </div>
-
     <div id="model-error" style="display:none;" class="card">
-      <p style="color:var(--danger);">
-        ⚠️ Model stats not found.
-        Run <code>python src/train_model.py</code> first.
-      </p>
+      <p style="color:var(--danger);">⚠️ Run <code>python src/train_model.py</code> first.</p>
     </div>
-
     <div id="model-content">
       <div class="stats-row">
-        <div class="stat-card blue">
-          <div class="stat-val" id="m-best">—</div>
-          <div class="stat-label">Best Model</div>
-        </div>
-        <div class="stat-card green">
-          <div class="stat-val" id="m-acc">—</div>
-          <div class="stat-label">Best Accuracy</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-val" id="m-dataset">—</div>
-          <div class="stat-label">Dataset Size</div>
-        </div>
-        <div class="stat-card orange">
-          <div class="stat-val" id="m-failrate">—</div>
-          <div class="stat-label">Dataset Failure Rate</div>
-        </div>
+        <div class="stat-card blue">  <div class="stat-val" id="m-best">—</div>     <div class="stat-label">Best Model</div></div>
+        <div class="stat-card green"> <div class="stat-val" id="m-acc">—</div>      <div class="stat-label">Best Accuracy</div></div>
+        <div class="stat-card">       <div class="stat-val" id="m-dataset">—</div>  <div class="stat-label">Dataset Size</div></div>
+        <div class="stat-card orange"><div class="stat-val" id="m-failrate">—</div> <div class="stat-label">Failure Rate</div></div>
       </div>
 
+      <!-- Chart.js model comparison (existing) -->
       <div class="charts-grid">
-        <div class="card">
-          <h3>📊 Accuracy Comparison</h3>
-          <!-- ✅ FIX: fixed-height wrapper -->
-          <div class="chart-wrap">
-            <canvas id="modelAccChart"></canvas>
-          </div>
+        <div class="card"><h3>📊 Accuracy Comparison</h3><div class="chart-wrap"><canvas id="modelAccChart"></canvas></div></div>
+        <div class="card"><h3>📈 All Metrics Comparison</h3><div class="chart-wrap"><canvas id="modelRadarChart"></canvas></div></div>
+        <div class="card"><h3>🏆 F1 Score Ranking</h3><div class="chart-wrap"><canvas id="modelF1Chart"></canvas></div></div>
+        <div class="card"><h3>📉 Precision vs Recall</h3><div class="chart-wrap"><canvas id="modelPRChart"></canvas></div></div>
+      </div>
+
+      <!-- Matplotlib/Seaborn charts (new) -->
+      <div style="margin-top:8px;">
+        <div class="page-header" style="margin-bottom:12px;">
+          <h1 style="font-size:1.1rem;">🎨 Matplotlib Diagnostic Charts</h1>
+          <p>Generated server-side — click to reload</p>
         </div>
-        <div class="card">
-          <h3>📈 All Metrics Comparison</h3>
-          <div class="chart-wrap">
-            <canvas id="modelRadarChart"></canvas>
-          </div>
+        <div id="ml-charts-loading" style="color:var(--muted); font-size:0.88rem; padding:10px 0;">
+          ⏳ Generating charts…
         </div>
-        <div class="card">
-          <h3>🏆 F1 Score Ranking</h3>
-          <div class="chart-wrap">
-            <canvas id="modelF1Chart"></canvas>
-          </div>
-        </div>
-        <div class="card">
-          <h3>📉 Precision vs Recall</h3>
-          <div class="chart-wrap">
-            <canvas id="modelPRChart"></canvas>
-          </div>
+        <div class="charts-grid" id="ml-charts-grid" style="display:none;">
+          <div class="card"><h3>📈 ROC Curve</h3><img id="chart-roc" style="width:100%;border-radius:8px;" alt="ROC Curve"></div>
+          <div class="card"><h3>🟦 Confusion Matrix</h3><img id="chart-confusion" style="width:100%;border-radius:8px;" alt="Confusion Matrix"></div>
+          <div class="card"><h3>⚖️ Feature Importance</h3><img id="chart-fi" style="width:100%;border-radius:8px;" alt="Feature Importance"></div>
+          <div class="card"><h3>🎯 Precision-Recall Curve</h3><img id="chart-pr" style="width:100%;border-radius:8px;" alt="Precision-Recall"></div>
+          <div class="card"><h3>📊 Model Comparison</h3><img id="chart-mc" style="width:100%;border-radius:8px;" alt="Model Comparison"></div>
+          <div class="card"><h3>📉 Prediction Distribution</h3><img id="chart-pd" style="width:100%;border-radius:8px;" alt="Probability Distribution"></div>
         </div>
       </div>
     </div>
@@ -393,13 +389,126 @@
 <script>
 function toggleToken(btn) {
   const input = document.getElementById("token");
+  if (input.type === "password") { input.type = "text"; btn.innerText = "🙈 Hide Token"; }
+  else { input.type = "password"; btn.innerText = "👁 Show Token"; }
+}
 
-  if (input.type === "password") {
-    input.type = "text";
-    btn.innerText = "🙈 Hide";
-  } else {
-    input.type = "password";
-    btn.innerText = "👁 Show";
+// Jenkins chart instances
+let jenkinsTrendChart = null;
+let jenkinsDoughChart = null;
+
+async function testJenkins() {
+  const statusEl = document.getElementById("jk-status");
+  statusEl.textContent = "⏳ Testing…";
+  const body = {
+    jenkins_url: document.getElementById("jk-url").value.trim(),
+    user:  document.getElementById("jk-user").value.trim(),
+    token: document.getElementById("jk-token").value.trim()
+  };
+  try {
+    const res  = await fetch("/jenkins_test", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) });
+    const data = await res.json();
+    if (data.ok) {
+      statusEl.innerHTML = `<span style="color:var(--success)">✅ Connected — Jenkins ${data.version || ''}</span>`;
+    } else {
+      statusEl.innerHTML = `<span style="color:var(--danger)">❌ ${data.error}</span>`;
+    }
+  } catch(e) { statusEl.innerHTML = `<span style="color:var(--danger)">❌ Network error</span>`; }
+}
+
+async function predictJenkins() {
+  const resultEl = document.getElementById("jenkins-result");
+  const body = {
+    jenkins_url: document.getElementById("jk-url").value.trim(),
+    job_name:    document.getElementById("jk-job").value.trim(),
+    user:        document.getElementById("jk-user").value.trim(),
+    token:       document.getElementById("jk-token").value.trim(),
+    max_builds:  10
+  };
+  if (!body.jenkins_url || !body.job_name) {
+    alert("Please enter Jenkins URL and job name.");
+    return;
+  }
+  resultEl.innerHTML = `<span style="color:var(--muted)">⏳ Fetching Jenkins build data…</span>`;
+  document.getElementById("jenkins-charts").style.display = "none";
+  try {
+    const res  = await fetch("/jenkins_predict", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) });
+    const data = await res.json();
+    if (data.error) {
+      resultEl.innerHTML = `<span style="color:var(--danger)">⚠️ ${data.error}</span>`;
+      return;
+    }
+    const results  = data.results || [];
+    const failures = results.filter(r => r.probability > 0.5).length;
+    const color    = failures > 0 ? "var(--danger)" : "var(--success)";
+    resultEl.innerHTML = `<span style="color:${color};font-weight:700;">🔧 ${failures} of ${results.length} builds predicted as FAILURE RISK</span><span style="color:var(--muted);font-size:0.82rem;margin-left:12px;">Job: ${data.job_name}</span>`;
+    document.getElementById("jenkins-charts").style.display = "block";
+    buildJenkinsCharts(results);
+    buildJenkinsTable(results);
+  } catch(e) {
+    resultEl.innerHTML = `<span style="color:var(--danger)">⚠️ Network error</span>`;
+  }
+}
+
+function buildJenkinsCharts(results) {
+  const labels = results.map(r => r.run_name || "Build");
+  const probs  = results.map(r => parseFloat(r.probability));
+  const ctx1 = document.getElementById("jenkinsTrendChart");
+  if (jenkinsTrendChart) jenkinsTrendChart.destroy();
+  jenkinsTrendChart = new Chart(ctx1, {
+    type: "line",
+    data: { labels, datasets: [{ label:"Failure Probability", data:probs, borderColor:"#f59e0b", backgroundColor:"rgba(245,158,11,0.08)", borderWidth:2, tension:0.4, fill:true, pointRadius:6, pointBackgroundColor:probs.map(p=>p>0.5?"#ef4444":"#22c55e") }] },
+    options: { responsive:true, maintainAspectRatio:false, scales:{ y:{min:0,max:1,ticks:{callback:v=>(v*100).toFixed(0)+"%"}} } }
+  });
+  const statusCounts = {};
+  results.forEach(r => { const s = r.conclusion||"unknown"; statusCounts[s]=(statusCounts[s]||0)+1; });
+  const statusColors = {success:"#22c55e",failure:"#ef4444",cancelled:"#f59e0b",skipped:"#64748b",unknown:"#94a3b8"};
+  const ctx2 = document.getElementById("jenkinsDoughnutChart");
+  if (jenkinsDoughChart) jenkinsDoughChart.destroy();
+  jenkinsDoughChart = new Chart(ctx2, {
+    type:"doughnut",
+    data:{ labels:Object.keys(statusCounts), datasets:[{ data:Object.values(statusCounts), backgroundColor:Object.keys(statusCounts).map(k=>statusColors[k]||"#94a3b8"), borderWidth:2, hoverOffset:8 }] },
+    options:{ responsive:true, maintainAspectRatio:false, cutout:"60%", plugins:{legend:{position:"bottom"}} }
+  });
+}
+
+function buildJenkinsTable(results) {
+  const tbody = document.getElementById("jenkins-tbody");
+  tbody.innerHTML = "";
+  results.forEach((r, i) => {
+    const prob   = parseFloat(r.probability);
+    const isRisk = prob > 0.5;
+    const badge  = isRisk ? `<span class="badge badge-failure">🔴 FAILURE</span>` : `<span class="badge badge-safe">🟢 SAFE</span>`;
+    const statusBadge = r.conclusion === "success" ? `<span class="badge badge-safe">${r.conclusion}</span>` : r.conclusion === "failure" ? `<span class="badge badge-failure">${r.conclusion}</span>` : `<span class="badge badge-unknown">${r.conclusion||r.status||"unknown"}</span>`;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td style="color:var(--muted)">${i+1}</td><td>${r.run_name||"Build"}</td><td>${statusBadge}</td><td style="font-weight:700;color:${isRisk?"#ef4444":"#22c55e"}">${(prob*100).toFixed(1)}%</td><td>${badge}</td><td style="font-size:0.8rem;color:var(--muted)">${r.root_cause||"—"}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+async function loadMatplotlibCharts() {
+  try {
+    const res  = await fetch("/charts");
+    const data = await res.json();
+    if (data.error) { document.getElementById("ml-charts-loading").textContent = "⚠️ "+data.error; return; }
+    const map = {
+      "chart-roc":      data.roc,
+      "chart-confusion":data.confusion,
+      "chart-fi":       data.feature_importance,
+      "chart-pr":       data.precision_recall,
+      "chart-mc":       data.model_comparison,
+      "chart-pd":       data.probability_dist
+    };
+    let anyLoaded = false;
+    for (const [id, src] of Object.entries(map)) {
+      if (src) { document.getElementById(id).src = src; anyLoaded = true; }
+    }
+    if (anyLoaded) {
+      document.getElementById("ml-charts-loading").style.display = "none";
+      document.getElementById("ml-charts-grid").style.display    = "grid";
+    }
+  } catch(e) {
+    document.getElementById("ml-charts-loading").textContent = "⚠️ Could not load Matplotlib charts.";
   }
 }
 </script>

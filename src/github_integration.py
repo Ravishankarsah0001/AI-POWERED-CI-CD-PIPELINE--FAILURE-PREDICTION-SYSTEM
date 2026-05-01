@@ -3,6 +3,8 @@ import requests
 import zipfile
 import io
 
+from src.real_log_parser import parse_logs_to_features
+
 GITHUB_API = "https://api.github.com"
 
 # -----------------------------
@@ -141,24 +143,14 @@ def parse_logs(log):
     if not log:
         return None
 
-    error_count = log.count("error")
-    warning_count = log.count("warning")
-
-    install_failures = (
-        log.count("npm err") +
-        log.count("pip error") +
-        log.count("installation failed")
-    )
-
-    has_git_clone = 1 if "cloning into" in log else 0
-
+    features = parse_logs_to_features(log)
     return {
-        "error_count": min(error_count, 10),
-        "warning_count": min(warning_count, 10),
-        "dependency_downloads": 20 + install_failures * 5,
-        "install_steps": 2 if install_failures > 0 else 1,
-        "has_git_clone": has_git_clone,
-        "root_cause": detect_root_cause(log)
+        "error_count": features.get("error_count", 0),
+        "warning_count": features.get("warning_count", 0),
+        "dependency_downloads": features.get("dependency_downloads", 20),
+        "install_steps": features.get("install_steps", 1),
+        "has_git_clone": features.get("has_git_clone", 0),
+        "root_cause": features.get("root_cause", detect_root_cause(log)),
     }
 
 
