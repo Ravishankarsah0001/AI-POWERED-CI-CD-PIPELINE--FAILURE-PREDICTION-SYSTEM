@@ -1,98 +1,100 @@
 import os
 import sys
 
+import pytest
+
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from app.app import app
-from src.predict import predict_from_github
 
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    from app import auth as auth_module
+    from app import database as db_module
 
-def run_local_smoke_test():
-    print("\n🚀 STARTING LOCAL SMOKE TEST\n")
+    users_file = tmp_path / "users.json"
+    db_file = tmp_path / "predictions.db"
 
-    payloads = [
-        {
-            "name": "healthy pipeline",
-            "payload": {
-                "error_count": 0,
-                "warning_count": 1,
-                "dependency_downloads": 12,
-                "install_steps": 1,
-                "has_git_clone": 1,
-            },
-        },
-        {
-            "name": "high risk pipeline",
-            "payload": {
-                "error_count": 6,
-                "warning_count": 5,
-                "dependency_downloads": 48,
-                "install_steps": 3,
-                "has_git_clone": 1,
-            },
-        },
-    ]
+    monkeypatch.setattr(auth_module, "USERS_FILE", str(users_file))
+    monkeypatch.setattr(db_module, "DB_PATH", str(db_file))
 
-    results = []
+    from app.app import create_app
 
-    original_csrf_setting = app.config.get("WTF_CSRF_ENABLED", True)
+    app = create_app()
+    app.config["TESTING"] = True
     app.config["WTF_CSRF_ENABLED"] = False
 
-    with app.test_client() as client:
-        login_response = client.post("/login", data={"username": "smoke-test"}, follow_redirects=True)
-        print(f"Login status: {login_response.status_code}")
+    # Create deterministic test user for login-required routes.
+    auth_module.User.create("smoke-test", "test-password-123")
 
-        for item in payloads:
-            print(f"\n🔍 Testing {item['name']}")
-            response = client.post("/predict", json=item["payload"])
-            print(f"Status: {response.status_code}")
-            result = response.get_json()
-            print(result)
-            results.append((item["name"], response.status_code, result))
-
-    app.config["WTF_CSRF_ENABLED"] = original_csrf_setting
-
-    return results
+    with app.test_client() as test_client:
+        yield test_client
 
 
-def run_github_test(repo, token=None):
-    print(f"\n🔍 Testing repo: {repo}")
-    try:
-        result = predict_from_github(repo, token=token)
-        if isinstance(result, dict) and "error" in result:
-            print("❌ Error:", result["error"])
-        else:
-            print("🔮 Prediction Result:")
-            print(result)
-        return result
-    except Exception as exc:
-        print("❌ Exception:", str(exc))
-        return {"error": str(exc)}
+def _login(client):
+    return client.post(
+        "/login",
+        data={"username": "smoke-test", "password": "test-password-123"},
+        follow_redirects=False,
+    )
 
 
-if __name__ == "__main__":
-    local_results = run_local_smoke_test()
+def test_predict_requires_auth(client):
+    response = client.post(
+        "/predict",
+        json={
+            "error_count": 1,
+            "warning_count": 1,
+            "dependency_downloads": 10,
+            "install_steps": 1,
+            "has_git_clone": 1,
+        },
+    )
+    assert response.status_code == 302
+    assert "/login" in response.headers.get("Location", "")
 
-    if os.getenv("RUN_GITHUB_TESTS") == "1":
-        repos = [
-            "ravishankarsah0001/AI-CI-CD-Test-Pipeline",
-            "ssks23072004/AI-CI-CD-Test-Pipeline",
-            "tensorflow/tensorflow",
-        ]
 
-        token = os.getenv("GITHUB_TOKEN")
-        all_results = {}
+def test_predict_endpoint_after_login(client):
+    login_response = _login(client)
+    assert login_response.status_code == 302
 
-        print("\n🚀 STARTING MULTI-REPO TEST\n")
-        for repo in repos:
-            all_results[repo] = run_github_test(repo, token=token)
+    response = client.post(
+        "/predict",
+        json={
+            "error_count": 0,
+            "warning_count": 1,
+            "dependency_downloads": 12,
+            "install_steps": 1,
+            "has_git_clone": 1,
+        },
+    )
+    assert response.status_code == 200
 
-        print("\n📊 FINAL SUMMARY:\n")
-        for repo, result in all_results.items():
-            print(f"\n👉 {repo}")
-            print(result)
+    payload = response.get_json()
+    assert isinstance(payload, dict)
+    assert "prediction" in payload
+    assert "probability" in payload
+    assert "suggestions" in payload
 
-    print("\n📊 LOCAL SMOKE SUMMARY:\n")
-    for name, status_code, result in local_results:
-        print(f"\n👉 {name} ({status_code})")
-        print(result)
+
+def test_history_has_prediction_after_insert(client):
+    _login(client)
+
+    predict_response = client.post(
+        "/predict",
+        json={
+            "error_count": 4,
+            "warning_count": 4,
+            "dependency_downloads": 40,
+            "install_steps": 2,
+            "has_git_clone": 1,
+        },
+    )
+    assert predict_response.status_code == 200
+
+    history_response = client.get("/history")
+    assert history_response.status_code == 200
+
+    rows = history_response.get_json()
+    assert isinstance(rows, list)
+    assert len(rows) >= 1
+    assert "timestamp" in rows[0]

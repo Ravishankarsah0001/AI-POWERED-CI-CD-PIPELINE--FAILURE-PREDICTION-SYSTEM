@@ -577,3 +577,211 @@ canvas {
   from { opacity: 0; transform: translateY(6px); }
   to   { opacity: 1; transform: translateY(0); }
 }
+
+/* ════════════════════════════════
+   DIAGNOSTIC CARDS (ENHANCED)
+════════════════════════════════ */
+.diagnostic-card {
+  background: linear-gradient(135deg, var(--surface) 0%, var(--surface2) 100%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  margin-bottom: 24px;
+  overflow: hidden;
+  position: relative;
+  
+  box-shadow: 0 12px 36px rgba(0,0,0,0.3);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  animation: slideInUp 0.5s ease-out;
+}
+
+.diagnostic-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--info), var(--success));
+  transform: scaleX(0);
+  animation: expandWidth 0.6s ease-out forwards;
+  animation-delay: 0.1s;
+}
+
+.diagnostic-card:hover {
+  transform: translateY(-6px) scale(1.01);
+  box-shadow: 0 20px 50px rgba(108,99,255,0.25);
+  border-color: rgba(108,99,255,0.5);
+}
+
+.diagnostic-card:hover::before {
+  animation: expandWidth 0.4s ease-in-out;
+}
+
+/* Chart Header */
+.chart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 18px;
+}
+
+.chart-header h3 {
+  font-size: 1rem;
+  font-weight: 700;
+  margin: 0;
+  color: var(--text);
+  flex: 1;
+}
+
+.metric-badge {
+  display: inline-block;
+  background: rgba(108,99,255,0.15);
+  color: var(--accent);
+  padding: 4px 12px;
+  border-radius: 20px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  margin-left: 12px;
+  animation: fadeIn 0.5s ease-out 0.2s both;
+}
+
+/* Chart Container */
+.chart-container {
+  position: relative;
+  height: 300px;
+  width: 100%;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  background: var(--bg);
+  padding: 12px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  animation: fadeIn 0.6s ease-out 0.3s both;
+}
+
+.chart-container canvas,
+.chart-container img {
+  animation: chartGlide 0.8s ease-out;
+}
+
+/* Chart Metadata & Explanation */
+.chart-meta {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.chart-explanation {
+  animation: expandHeight 0.5s ease-out;
+}
+
+.chart-explanation p {
+  font-size: 0.9rem;
+  color: var(--text);
+  margin-bottom: 12px;
+  line-height: 1.6;
+}
+
+.chart-explanation p strong {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.explanation-points {
+  list-style: none;
+  margin: 12px 0 0 0;
+  padding: 0;
+}
+
+.explanation-points li {
+  padding: 8px 0 8px 24px;
+  position: relative;
+  font-size: 0.85rem;
+  color: var(--text);
+  line-height: 1.6;
+  animation: slideInLeft 0.4s ease-out backwards;
+}
+
+.explanation-points li:nth-child(1) { animation-delay: 0.4s; }
+.explanation-points li:nth-child(2) { animation-delay: 0.45s; }
+.explanation-points li:nth-child(3) { animation-delay: 0.5s; }
+.explanation-points li:nth-child(4) { animation-delay: 0.55s; }
+.explanation-points li:nth-child(5) { animation-delay: 0.6s; }
+
+.explanation-points li::before {
+  content: '▸';
+  position: absolute;
+  left: 8px;
+  color: var(--accent);
+  font-weight: 800;
+  font-size: 1.1rem;
+}
+
+.explanation-points li strong {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* Button Group */
+.diagnostic-card button {
+  animation: fadeIn 0.5s ease-out 0.5s both;
+}
+
+/* ════════════════════════════════
+   CHART.JS ANIMATIONS
+════════════════════════════════ */
+@keyframes slideInUp {
+  from {
+    opacity: 0;
+    transform: translateY(30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideInLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes expandWidth {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes expandHeight {
+  from {
+    opacity: 0;
+    max-height: 0;
+  }
+  to {
+    opacity: 1;
+    max-height: 1000px;
+  }
+}
+
+@keyframes chartGlide {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}

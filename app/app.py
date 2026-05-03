@@ -329,6 +329,92 @@ def _register_routes(app: Flask):
         except Exception as exc:
             return jsonify({"error": str(exc)}), 500
 
+    @app.route("/charts/data")
+    @login_required
+    def charts_data():
+        """
+        Returns numeric chart data (JSON) suitable for client-side Chart.js rendering.
+        """
+        try:
+            model_path   = os.path.join(BASE_DIR, "models", "model.pkl")
+            data_path    = os.path.join(BASE_DIR, "data", "processed", "dataset.csv")
+            results_path = os.path.join(BASE_DIR, "models", "results.json")
+
+            if not os.path.exists(model_path):
+                return jsonify({"error": "Model not found. Run train_model.py first."}), 404
+
+            model = joblib.load(model_path)
+
+            out = {}
+
+            if os.path.exists(data_path):
+                from sklearn.model_selection import train_test_split
+                import numpy as np
+
+                df = pd.read_csv(data_path)
+                df["has_high_error"]      = (df["error_count"] >= 3).astype(int)
+                df["has_many_warnings"]   = (df["warning_count"] >= 5).astype(int)
+                df["error_warning_ratio"] = df["error_count"] / (df["warning_count"] + 1)
+                df["pipeline_complexity"] = df["dependency_downloads"] * df["install_steps"]
+
+                FEATURE_COLUMNS = [
+                    "error_count", "warning_count", "dependency_downloads",
+                    "install_steps", "has_git_clone", "has_high_error",
+                    "has_many_warnings", "error_warning_ratio", "pipeline_complexity"
+                ]
+
+                X = df[FEATURE_COLUMNS]
+                y = df["label"]
+
+                _, X_test, _, y_test = train_test_split(
+                    X, y, test_size=0.2, random_state=42, stratify=y
+                )
+
+                y_pred = model.predict(X_test)
+                y_prob = model.predict_proba(X_test)[:, 1]
+
+                # ROC
+                from sklearn.metrics import roc_curve, auc, confusion_matrix, precision_recall_curve, average_precision_score
+                fpr, tpr, _ = roc_curve(y_test.values, y_prob)
+                roc_auc = float(auc(fpr, tpr))
+                out["roc"] = {"fpr": fpr.tolist(), "tpr": tpr.tolist(), "auc": roc_auc}
+
+                # Confusion matrix
+                cm = confusion_matrix(y_test.values, y_pred).tolist()
+                out["confusion"] = {"matrix": cm}
+
+                # Precision-Recall
+                precision, recall, _ = precision_recall_curve(y_test.values, y_prob)
+                ap = float(average_precision_score(y_test.values, y_prob))
+                out["precision_recall"] = {"precision": precision.tolist(), "recall": recall.tolist(), "ap": ap}
+
+                # Feature importances
+                if hasattr(model, "feature_importances_"):
+                    importances = list(map(float, model.feature_importances_))
+                elif hasattr(model, "coef_"):
+                    importances = list(map(float, abs(model.coef_[0])))
+                else:
+                    importances = [1.0] * len(FEATURE_COLUMNS)
+
+                out["feature_importance"] = {"names": FEATURE_COLUMNS, "importances": importances}
+
+            # Model comparison
+            if os.path.exists(results_path):
+                with open(results_path) as f:
+                    results = json.load(f)
+                out["model_comparison"] = results.get("models", {})
+
+            # Probability distribution from stored predictions
+            from app.database import get_all_predictions
+            all_preds = get_all_predictions()
+            probs = [float(row[7]) for row in all_preds if row[7] is not None]
+            out["probability_dist"] = probs
+
+            return jsonify(out)
+
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
+
     # ── HISTORY ──────────────────────────────────────────────────────────────
 
     @app.route("/history")

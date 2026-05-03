@@ -367,19 +367,181 @@
       <!-- Matplotlib/Seaborn charts (new) -->
       <div style="margin-top:8px;">
         <div class="page-header" style="margin-bottom:12px;">
-          <h1 style="font-size:1.1rem;">🎨 Matplotlib Diagnostic Charts</h1>
-          <p>Generated server-side — click to reload</p>
+          <h1 style="font-size:1.1rem;">🎨 Model Performance Deep Dive</h1>
+          <p>Detailed diagnostic charts to understand how your model makes predictions</p>
         </div>
         <div id="ml-charts-loading" style="color:var(--muted); font-size:0.88rem; padding:10px 0;">
           ⏳ Generating charts…
         </div>
         <div class="charts-grid" id="ml-charts-grid" style="display:none;">
-          <div class="card"><h3>📈 ROC Curve</h3><img id="chart-roc" style="width:100%;border-radius:8px;" alt="ROC Curve"></div>
-          <div class="card"><h3>🟦 Confusion Matrix</h3><img id="chart-confusion" style="width:100%;border-radius:8px;" alt="Confusion Matrix"></div>
-          <div class="card"><h3>⚖️ Feature Importance</h3><img id="chart-fi" style="width:100%;border-radius:8px;" alt="Feature Importance"></div>
-          <div class="card"><h3>🎯 Precision-Recall Curve</h3><img id="chart-pr" style="width:100%;border-radius:8px;" alt="Precision-Recall"></div>
-          <div class="card"><h3>📊 Model Comparison</h3><img id="chart-mc" style="width:100%;border-radius:8px;" alt="Model Comparison"></div>
-          <div class="card"><h3>📉 Prediction Distribution</h3><img id="chart-pd" style="width:100%;border-radius:8px;" alt="Probability Distribution"></div>
+          
+          <!-- ROC Curve -->
+          <div class="card diagnostic-card">
+            <div class="chart-header">
+              <h3>📈 ROC Curve (Receiver Operating Characteristic)</h3>
+              <span class="metric-badge">AUC Score</span>
+            </div>
+            <div class="chart-container">
+              <canvas id="canvas-roc" style="min-height:280px;"></canvas>
+              <img id="chart-roc" style="width:100%;border-radius:8px;display:none;" alt="ROC Curve">
+            </div>
+            <div class="chart-meta">
+              <div class="chart-explanation">
+                <p><strong>What it shows:</strong> The ROC curve displays how well your model can distinguish between pipeline failures and safe runs across all possible confidence thresholds.</p>
+                <ul class="explanation-points">
+                  <li><strong>X-axis (False Positive Rate):</strong> How many safe pipelines incorrectly predicted as failures</li>
+                  <li><strong>Y-axis (True Positive Rate):</strong> How many actual failures correctly predicted</li>
+                  <li><strong>The Curve:</strong> Higher and to the left = better model</li>
+                  <li><strong>AUC (Area Under Curve):</strong> Single number (0-1) summarizing performance. 0.9+ = excellent, 0.7-0.9 = good, &lt;0.7 = needs improvement</li>
+                </ul>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+                <button class="btn-secondary" onclick="downloadCanvasPNG('canvas-roc','roc.png')">⬇️ Download PNG</button>
+                <button class="btn-secondary" onclick="exportChartData('roc')">📁 Export CSV</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Confusion Matrix -->
+          <div class="card diagnostic-card">
+            <div class="chart-header">
+              <h3>🟦 Confusion Matrix</h3>
+              <span class="metric-badge">Classification Breakdown</span>
+            </div>
+            <div class="chart-container">
+              <canvas id="canvas-confusion" style="min-height:280px;"></canvas>
+              <img id="chart-confusion" style="width:100%;border-radius:8px;display:none;" alt="Confusion Matrix">
+            </div>
+            <div class="chart-meta">
+              <div class="chart-explanation">
+                <p><strong>What it shows:</strong> Four counts showing how your model classified all pipeline runs into correct and incorrect predictions.</p>
+                <ul class="explanation-points">
+                  <li><strong>🟢 True Negatives (TN):</strong> Safe pipelines correctly predicted as safe</li>
+                  <li><strong>🟠 False Positives (FP):</strong> Safe pipelines incorrectly predicted as failures (false alarms)</li>
+                  <li><strong>🟡 False Negatives (FN):</strong> Actual failures missed by the model (dangerous!)</li>
+                  <li><strong>🔴 True Positives (TP):</strong> Real failures correctly caught by the model</li>
+                  <li><strong>Goal:</strong> Maximize TP and TN, minimize FP and FN</li>
+                </ul>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+                <button class="btn-secondary" onclick="downloadCanvasPNG('canvas-confusion','confusion.png')">⬇️ Download PNG</button>
+                <button class="btn-secondary" onclick="exportChartData('confusion')">📁 Export CSV</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Feature Importance -->
+          <div class="card diagnostic-card">
+            <div class="chart-header">
+              <h3>⚖️ Feature Importance</h3>
+              <span class="metric-badge">Top Predictors</span>
+            </div>
+            <div class="chart-container">
+              <canvas id="canvas-fi" style="min-height:280px;"></canvas>
+              <img id="chart-fi" style="width:100%;border-radius:8px;display:none;" alt="Feature Importance">
+            </div>
+            <div class="chart-meta">
+              <div class="chart-explanation">
+                <p><strong>What it shows:</strong> Which pipeline input metrics (features) have the biggest impact on predicting failures. The longer the bar, the more important the feature.</p>
+                <ul class="explanation-points">
+                  <li><strong>Top Features:</strong> The most critical factors your model relies on for predictions</li>
+                  <li><strong>Long Bars (High Importance):</strong> Changes in these values strongly affect predictions</li>
+                  <li><strong>Short Bars (Low Importance):</strong> These inputs have minimal influence</li>
+                  <li><strong>Action:</strong> Focus on monitoring and optimizing the top features to improve pipeline reliability</li>
+                  <li><strong>Example:</strong> If "error_count" is most important, reducing errors should reduce failures</li>
+                </ul>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+                <button class="btn-secondary" onclick="downloadCanvasPNG('canvas-fi','feature_importance.png')">⬇️ Download PNG</button>
+                <button class="btn-secondary" onclick="exportChartData('fi')">📁 Export CSV</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Precision-Recall -->
+          <div class="card diagnostic-card">
+            <div class="chart-header">
+              <h3>🎯 Precision-Recall Curve</h3>
+              <span class="metric-badge">Detection Performance</span>
+            </div>
+            <div class="chart-container">
+              <canvas id="canvas-pr" style="min-height:280px;"></canvas>
+              <img id="chart-pr" style="width:100%;border-radius:8px;display:none;" alt="Precision-Recall">
+            </div>
+            <div class="chart-meta">
+              <div class="chart-explanation">
+                <p><strong>What it shows:</strong> The balance between catching failures (Recall) and avoiding false alarms (Precision). This curve focuses specifically on how well the model finds actual failures.</p>
+                <ul class="explanation-points">
+                  <li><strong>Precision:</strong> Of all predicted failures, how many were actually failures? (accuracy of alerts)</li>
+                  <li><strong>Recall:</strong> Of all real failures, how many did we catch? (completeness)</li>
+                  <li><strong>The Trade-off:</strong> You can't maximize both; higher recall means more false alarms</li>
+                  <li><strong>AP (Average Precision):</strong> Single score (0-1) summarizing the curve</li>
+                  <li><strong>Use when:</strong> False alarms are costly OR missing failures is critical</li>
+                </ul>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+                <button class="btn-secondary" onclick="downloadCanvasPNG('canvas-pr','precision_recall.png')">⬇️ Download PNG</button>
+                <button class="btn-secondary" onclick="exportChartData('pr')">📁 Export CSV</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Model Comparison -->
+          <div class="card diagnostic-card">
+            <div class="chart-header">
+              <h3>📊 Model Comparison</h3>
+              <span class="metric-badge">Performance Metrics</span>
+            </div>
+            <div class="chart-container">
+              <canvas id="canvas-mc" style="min-height:280px;"></canvas>
+              <img id="chart-mc" style="width:100%;border-radius:8px;display:none;" alt="Model Comparison">
+            </div>
+            <div class="chart-meta">
+              <div class="chart-explanation">
+                <p><strong>What it shows:</strong> Side-by-side comparison of multiple machine learning models using three key metrics, helping you choose the best model for your pipeline failure prediction needs.</p>
+                <ul class="explanation-points">
+                  <li><strong>Accuracy:</strong> Overall correctness—what % of all predictions are right? (doesn't account for false alarms)</li>
+                  <li><strong>Precision:</strong> Reliability of alerts—when model says failure, how often is it right?</li>
+                  <li><strong>Recall:</strong> Coverage—what % of actual failures does the model catch?</li>
+                  <li><strong>The Best Model:</strong> Highlighted at top, selected based on balanced performance</li>
+                  <li><strong>When to switch:</strong> If false alarms are expensive, pick high precision. If missing failures is critical, pick high recall.</li>
+                </ul>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+                <button class="btn-secondary" onclick="downloadCanvasPNG('canvas-mc','model_comparison.png')">⬇️ Download PNG</button>
+                <button class="btn-secondary" onclick="exportChartData('mc')">📁 Export CSV</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Probability Distribution -->
+          <div class="card diagnostic-card">
+            <div class="chart-header">
+              <h3>📉 Prediction Distribution</h3>
+              <span class="metric-badge">Confidence Buckets</span>
+            </div>
+            <div class="chart-container">
+              <canvas id="canvas-pd" style="min-height:280px;cursor:pointer;" title="Click a bucket to filter history by that confidence range"></canvas>
+              <img id="chart-pd" style="width:100%;border-radius:8px;display:none;" alt="Probability Distribution">
+            </div>
+            <div class="chart-meta">
+              <div class="chart-explanation">
+                <p><strong>What it shows:</strong> How confident the model is in its predictions. Each bucket shows how many pipelines fall into different confidence ranges (0-20%, 20-40%, etc.).</p>
+                <ul class="explanation-points">
+                  <li><strong>Green (0-40%):</strong> Low-risk runs—model predicts safe with high confidence</li>
+                  <li><strong>Yellow (40-60%):</strong> Medium uncertainty—model is unsure about failure risk</li>
+                  <li><strong>Orange/Red (60-100%):</strong> High-risk runs—model predicts failures with high confidence</li>
+                  <li><strong>Interpretation:</strong> A concentrated distribution (most runs in one bucket) means consistent predictions</li>
+                  <li><strong>Interactive:</strong> Click any bucket to see the actual pipeline runs in that confidence range</li>
+                </ul>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+                <button class="btn-secondary" onclick="downloadCanvasPNG('canvas-pd','probability_distribution.png')">⬇️ Download PNG</button>
+                <button class="btn-secondary" onclick="exportChartData('pd')">📁 Export CSV</button>
+              </div>
+            </div>
+          </div>
+
         </div>
       </div>
     </div>

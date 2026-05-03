@@ -215,26 +215,461 @@ async function loadSummary() {
 // ════════════════════════════════
 async function loadAnalyticsCharts() {
   try {
-    const res  = await fetch("/history/all");
-    const rows = await res.json();
+    // ──────────────────────────────────────
+    // 1) MAIN ANALYTICS CHARTS (from history)
+    // ──────────────────────────────────────
+    const histRes = await fetch("/history/all");
+    const histRows = await histRes.json();
+    
+    if (Array.isArray(histRows) && histRows.length > 0) {
+      // Extract data for the 4 main analytics charts
+      const labels = histRows.map(r => {
+        const dt = new Date(r.timestamp);
+        return dt.toLocaleTimeString();
+      });
+      const probs = histRows.map(r => r.probability);
+      const errorCounts = histRows.map(r => r.error_count);
+      const failures = histRows.filter(r => r.prediction === 1).length;
+      const safe = histRows.length - failures;
+      
+      // Build the 4 charts
+      buildTrendChart(labels, probs);
+      buildDoughnutChart(failures, safe);
+      buildBarChart(probs);
+      buildErrorDistChart(errorCounts);
+    }
 
-    if (!Array.isArray(rows) || rows.length === 0) return;
+    // ──────────────────────────────────────
+    // 2) MATPLOTLIB DIAGNOSTIC CHARTS
+    // ──────────────────────────────────────
+    // Prefer JSON numeric data for interactive Chart.js rendering.
+    const res  = await fetch("/charts/data");
+    const data = await res.json();
+    const loadingEl = document.getElementById("ml-charts-loading");
+    const gridEl = document.getElementById("ml-charts-grid");
+    if (!data || data.error) {
+      if (loadingEl) loadingEl.textContent = "⚠️ " + (data && data.error ? data.error : "Could not load Matplotlib charts.");
+      return;
+    }
 
-    const labels      = rows.map((_, i) => "Run " + (rows.length - i));
-    const probs       = rows.map(r => parseFloat(r.probability));
-    const predictions = rows.map(r => r.prediction);
-    const errors      = rows.map(r => r.error_count);
+    // Ensure previous chart canvases are removed
+    const chartIds = ["roc","confusion","fi","pr","mc","pd"];
+    window.mlChartInstances = window.mlChartInstances || {};
+    chartIds.forEach(k => {
+      const existing = document.getElementById("canvas-" + k);
+      if (existing) existing.remove();
+      // hide fallback image if present
+      const img = document.getElementById("chart-" + (k === 'fi' ? 'fi' : k === 'mc' ? 'mc' : k === 'pd' ? 'pd' : (k)) );
+      if (img) img.style.display = 'none';
+    });
 
-    const failures = predictions.filter(p => p === 1).length;
-    const safe     = predictions.filter(p => p === 0).length;
+    // Helper: create canvas in same parent as image
+    function createCanvasFor(id) {
+      const img = document.getElementById('chart-' + id);
+      const canvas = document.createElement('canvas');
+      canvas.id = 'canvas-' + id;
+      canvas.style.width = '100%';
+      canvas.style.height = '200px';
+      img.parentNode.insertBefore(canvas, img);
+      return canvas;
+    }
 
-    buildTrendChart(labels.slice().reverse(), probs.slice().reverse());
-    buildDoughnutChart(failures, safe);
-    buildBarChart(probs);
-    buildErrorDistChart(errors);
+    // 1) ROC Curve
+    try {
+      const c = createCanvasFor('roc');
+      const ctx = c.getContext('2d');
+      const fpr = data.roc.fpr;
+      const tpr = data.roc.tpr;
+      const auc = data.roc.auc;
+      window.mlChartInstances.roc = new Chart(ctx, {
+        type: 'line',
+        data: { 
+          labels: fpr, 
+          datasets: [
+            { 
+              label: `AUC ${ (auc*100).toFixed(2) }%`, 
+              data: tpr, 
+              borderColor: '#6c63ff', 
+              backgroundColor: 'rgba(108,99,255,0.1)', 
+              fill: true,
+              borderWidth: 3,
+              tension: 0.4,
+              pointRadius: 5,
+              pointHoverRadius: 7,
+              pointBackgroundColor: '#6c63ff',
+              pointBorderColor: '#fff',
+              pointBorderWidth: 2,
+              pointHoverBackgroundColor: '#6c63ff'
+            }
+          ]
+        },
+        options: { 
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { 
+            duration: 1200,
+            easing: 'easeInOutCubic',
+            delay: (ctx) => {
+              let delay = 0;
+              if (ctx.type === 'data') {
+                delay = ctx.dataIndex * 30 + ctx.datasetIndex * 100;
+              }
+              return Math.min(delay, 200);
+            }
+          },
+          scales: { 
+            x: { 
+              title: { display: true, text: 'False Positive Rate', font: { size: 12, weight: 'bold' } },
+              grid: { color: 'rgba(255,255,255,0.05)' }
+            }, 
+            y: { 
+              title: { display: true, text: 'True Positive Rate', font: { size: 12, weight: 'bold' } },
+              min: 0, 
+              max: 1,
+              grid: { color: 'rgba(255,255,255,0.05)' }
+            } 
+          },
+          plugins: { 
+            legend: { display: true, position: 'top' },
+            tooltip: { 
+              backgroundColor: 'rgba(0,0,0,0.8)',
+              titleFont: { size: 13, weight: 'bold' },
+              bodyFont: { size: 12 },
+              padding: 12,
+              displayColors: false,
+              callbacks: { 
+                label: ctx => `TPR: ${ (ctx.parsed.y*100).toFixed(1) }%`
+              } 
+            } 
+          } 
+        }
+      });
+    } catch(e) { console.error('ROC render error',e); }
 
-  } catch (err) {
-    console.error("Analytics error:", err);
+    // 2) Confusion matrix (render as four bars for clarity)
+    try {
+      const c = createCanvasFor('confusion');
+      const ctx = c.getContext('2d');
+      const cm = data.confusion.matrix.flat();
+      window.mlChartInstances.confusion = new Chart(ctx, {
+        type: 'bar',
+        data: { 
+          labels: ['🟢 TN', '🟠 FP', '🟡 FN', '🔴 TP'], 
+          datasets: [
+            { 
+              data: cm, 
+              backgroundColor: ['#22c55e', '#f59e0b', '#f59e0b', '#ef4444'],
+              borderColor: ['#16a34a', '#d97706', '#d97706', '#dc2626'],
+              borderWidth: 2,
+              borderRadius: 8,
+              hoverBackgroundColor: ['#4ade80', '#fbbf24', '#fbbf24', '#f87171']
+            }
+          ]
+        },
+        options: { 
+          indexAxis: 'y', 
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { 
+            duration: 1000,
+            easing: 'easeInOutQuart',
+            delay: (ctx) => ctx.dataIndex * 100
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: { 
+              backgroundColor: 'rgba(0,0,0,0.8)',
+              titleFont: { size: 13, weight: 'bold' },
+              bodyFont: { size: 12 },
+              padding: 12,
+              callbacks: { 
+                label: it => `Count: ${it.parsed.x}`
+              } 
+            }
+          },
+          scales: { 
+            x: {
+              beginAtZero: true,
+              grid: { color: 'rgba(255,255,255,0.05)' }
+            }
+          }
+        }
+      });
+    } catch(e){ console.error('Confusion render', e); }
+
+    // 3) Feature importance
+    try {
+      const c = createCanvasFor('fi');
+      const ctx = c.getContext('2d');
+      const names = data.feature_importance.names;
+      const vals  = data.feature_importance.importances;
+      const maxVal = Math.max(...vals);
+      window.mlChartInstances.fi = new Chart(ctx, {
+        type: 'bar',
+        data: { 
+          labels: names.map(n => n.replace(/_/g,' ')), 
+          datasets: [
+            { 
+              data: vals, 
+              backgroundColor: vals.map(v => v === maxVal ? '#6c63ff' : '#3b82f6'),
+              borderColor: vals.map(v => v === maxVal ? '#5451d4' : '#2563eb'),
+              borderWidth: 2,
+              borderRadius: 8,
+              hoverBackgroundColor: '#8b7aff'
+            }
+          ]
+        },
+        options: { 
+          indexAxis: 'y', 
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { 
+            duration: 1100,
+            easing: 'easeInOutQuint',
+            delay: (ctx) => ctx.dataIndex * 80
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: { 
+              backgroundColor: 'rgba(0,0,0,0.8)',
+              titleFont: { size: 13, weight: 'bold' },
+              bodyFont: { size: 12 },
+              padding: 12,
+              callbacks: { 
+                label: it => `Importance: ${it.parsed.x.toFixed(4)}`
+              }
+            }
+          },
+          scales: { 
+            x: {
+              beginAtZero: true,
+              grid: { color: 'rgba(255,255,255,0.05)' }
+            }
+          }
+        }
+      });
+    } catch(e){ console.error('FI render', e); }
+
+    // 4) Precision-Recall curve
+    try {
+      const c = createCanvasFor('pr');
+      const ctx = c.getContext('2d');
+      const precision = data.precision_recall.precision;
+      const recall = data.precision_recall.recall;
+      const ap = data.precision_recall.ap;
+      window.mlChartInstances.pr = new Chart(ctx, {
+        type: 'line',
+        data: { 
+          labels: recall, 
+          datasets: [
+            { 
+              label: `AP ${(ap*100).toFixed(2)}%`, 
+              data: precision, 
+              borderColor: '#22c55e', 
+              backgroundColor: 'rgba(34,197,94,0.1)', 
+              fill: true,
+              borderWidth: 3,
+              tension: 0.4,
+              pointRadius: 5,
+              pointHoverRadius: 7,
+              pointBackgroundColor: '#22c55e',
+              pointBorderColor: '#fff',
+              pointBorderWidth: 2,
+              pointHoverBackgroundColor: '#22c55e'
+            }
+          ]
+        },
+        options: { 
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { 
+            duration: 1200,
+            easing: 'easeInOutCubic',
+            delay: (ctx) => {
+              let delay = 0;
+              if (ctx.type === 'data') {
+                delay = ctx.dataIndex * 30 + ctx.datasetIndex * 100;
+              }
+              return Math.min(delay, 200);
+            }
+          },
+          scales: { 
+            x: { 
+              title: { display: true, text: 'Recall', font: { size: 12, weight: 'bold' } },
+              min: 0, 
+              max: 1,
+              grid: { color: 'rgba(255,255,255,0.05)' }
+            }, 
+            y: { 
+              title: { display: true, text: 'Precision', font: { size: 12, weight: 'bold' } },
+              min: 0, 
+              max: 1,
+              grid: { color: 'rgba(255,255,255,0.05)' }
+            } 
+          },
+          plugins: { 
+            legend: { display: true, position: 'top' },
+            tooltip: { 
+              backgroundColor: 'rgba(0,0,0,0.8)',
+              titleFont: { size: 13, weight: 'bold' },
+              bodyFont: { size: 12 },
+              padding: 12,
+              displayColors: false,
+              callbacks: { 
+                label: ctx => `Precision: ${ (ctx.parsed.y*100).toFixed(1) }%`
+              } 
+            } 
+          } 
+        }
+      });
+    } catch(e){ console.error('PR render', e); }
+
+    // 5) Model comparison (grouped bar)
+    try {
+      const c = createCanvasFor('mc');
+      const ctx = c.getContext('2d');
+      const models = data.model_comparison || {};
+      const names = Object.keys(models);
+      const accuracy = names.map(n => models[n].accuracy);
+      const precision = names.map(n => models[n].precision);
+      const recall = names.map(n => models[n].recall);
+      
+      window.mlChartInstances.mc = new Chart(ctx, {
+        type: 'bar',
+        data: { 
+          labels: names, 
+          datasets: [
+            { 
+              label: 'Accuracy', 
+              data: accuracy, 
+              backgroundColor: '#6c63ff',
+              borderColor: '#5451d4',
+              borderWidth: 2,
+              borderRadius: 8,
+              hoverBackgroundColor: '#8b7aff'
+            },
+            { 
+              label: 'Precision', 
+              data: precision, 
+              backgroundColor: '#22c55e',
+              borderColor: '#16a34a',
+              borderWidth: 2,
+              borderRadius: 8,
+              hoverBackgroundColor: '#4ade80'
+            },
+            { 
+              label: 'Recall', 
+              data: recall, 
+              backgroundColor: '#3b82f6',
+              borderColor: '#1d4ed8',
+              borderWidth: 2,
+              borderRadius: 8,
+              hoverBackgroundColor: '#60a5fa'
+            }
+          ] 
+        },
+        options: { 
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { 
+            duration: 1200,
+            easing: 'easeInOutQuart',
+            delay: (ctx) => ctx.dataIndex * 60 + ctx.datasetIndex * 150
+          },
+          plugins: {
+            legend: { position: 'top', labels: { padding: 15, font: { size: 12, weight: 'bold' } } },
+            tooltip: { 
+              backgroundColor: 'rgba(0,0,0,0.8)',
+              titleFont: { size: 13, weight: 'bold' },
+              bodyFont: { size: 12 },
+              padding: 12,
+              callbacks: { label: ctx => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(2)}` }
+            }
+          },
+          scales: { 
+            y: { 
+              beginAtZero: true, 
+              max: 100,
+              grid: { color: 'rgba(255,255,255,0.05)' }
+            },
+            x: {
+              grid: { display: false }
+            }
+          } 
+        }
+      });
+    } catch(e){ console.error('MC render', e); }
+
+    // 6) Probability distribution
+    try {
+      const c = createCanvasFor('pd');
+      const ctx = c.getContext('2d');
+      const probs = data.probability_dist || [];
+      // build buckets
+      const buckets = [0,0,0,0,0];
+      probs.forEach(p => { const i = Math.min(Math.floor(p*5),4); buckets[i]++; });
+      
+      window.mlChartInstances.pd = new Chart(ctx, {
+        type: 'bar', 
+        data: { 
+          labels: ['🟢 0-20%', '🟡 20-40%', '🟠 40-60%', '🔶 60-80%', '🔴 80-100%'], 
+          datasets: [
+            { 
+              data: buckets, 
+              backgroundColor: ['#22c55e', '#84e1bc', '#f59e0b', '#f97316', '#ef4444'],
+              borderColor: ['#16a34a', '#6ee7b7', '#d97706', '#ea580c', '#dc2626'],
+              borderWidth: 2,
+              borderRadius: 8,
+              hoverBackgroundColor: ['#4ade80', '#a7f3d0', '#fbbf24', '#fb923c', '#f87171']
+            }
+          ]
+        },
+        options: { 
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { 
+            duration: 1000,
+            easing: 'easeInOutQuart',
+            delay: (ctx) => ctx.dataIndex * 100
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: { 
+              backgroundColor: 'rgba(0,0,0,0.8)',
+              titleFont: { size: 13, weight: 'bold' },
+              bodyFont: { size: 12 },
+              padding: 12,
+              callbacks: { 
+                label: ctx => `Count: ${ctx.parsed.y}`
+              }
+            }
+          },
+          scales: { 
+            y: { 
+              beginAtZero: true,
+              grid: { color: 'rgba(255,255,255,0.05)' }
+            },
+            x: {
+              grid: { display: false }
+            }
+          }
+        }
+      });
+      
+      // enable drill-down on probability bars
+      c.setAttribute('role','button');
+      c.setAttribute('tabindex','0');
+      c.setAttribute('aria-label','Probability distribution chart. Use Enter or Space to filter history by bucket.');
+      c.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const active = {chart: 'pd'}; handleCanvasClickChart(window.mlChartInstances.pd, c, active); } });
+      c.onclick = (evt) => handleCanvasClickChart(window.mlChartInstances.pd, c, {chart:'pd'});
+    } catch(e){ console.error('PD render', e); }
+
+    if (loadingEl) loadingEl.style.display = 'none';
+    if (gridEl) gridEl.style.display = 'grid';
+  } catch (e) {
+    console.error('loadMatplotlibCharts error', e);
+    const loadingEl = document.getElementById("ml-charts-loading");
+    if (loadingEl) loadingEl.textContent = "⚠️ Could not load Matplotlib charts.";
   }
 }
 
@@ -251,22 +686,44 @@ function buildTrendChart(labels, data) {
         label: "Failure Probability",
         data,
         borderColor:     "#6c63ff",
-        backgroundColor: "rgba(108,99,255,0.08)",
-        borderWidth: 2,
+        backgroundColor: "rgba(108,99,255,0.12)",
+        borderWidth: 3,
         tension: 0.4,
         fill: true,
-        pointRadius: 4,
-        pointBackgroundColor: data.map(p => p > 0.5 ? "#ef4444" : "#22c55e")
+        pointRadius: 5,
+        pointHoverRadius: 7,
+        pointBackgroundColor: data.map(p => p > 0.5 ? "#ef4444" : "#22c55e"),
+        pointBorderColor: "#fff",
+        pointBorderWidth: 2,
+        pointHoverBorderWidth: 3
       }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
+      animation: {
+        duration: 1200,
+        easing: 'easeInOutCubic',
+        delay: (ctx) => ctx.dataIndex * 20
+      },
+      plugins: { 
+        legend: { display: true, position: 'top' },
+        tooltip: {
+          backgroundColor: 'rgba(0,0,0,0.8)',
+          titleFont: { size: 13, weight: 'bold' },
+          bodyFont: { size: 12 },
+          padding: 12,
+          callbacks: { label: ctx => `Probability: ${(ctx.parsed.y * 100).toFixed(1)}%` }
+        }
+      },
       scales: {
         y: {
           min: 0, max: 1,
+          grid: { color: 'rgba(255,255,255,0.05)' },
           ticks: { callback: v => (v * 100).toFixed(0) + "%" }
+        },
+        x: {
+          grid: { display: false }
         }
       }
     }
@@ -281,20 +738,34 @@ function buildDoughnutChart(failures, safe) {
   doughnutChart = new Chart(ctx, {
     type: "doughnut",
     data: {
-      labels: ["Failure Risk", "Safe"],
+      labels: ["🔴 Failure Risk", "🟢 Safe"],
       datasets: [{
         data: [failures, safe],
-        backgroundColor: ["rgba(239,68,68,0.8)", "rgba(34,197,94,0.8)"],
-        borderColor:     ["#ef4444", "#22c55e"],
-        borderWidth: 2,
-        hoverOffset: 8
+        backgroundColor: ["#ef4444", "#22c55e"],
+        borderColor: ["#dc2626", "#16a34a"],
+        borderWidth: 3,
+        hoverOffset: 12,
+        hoverBorderWidth: 4
       }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       cutout: "65%",
-      plugins: { legend: { position: "bottom" } }
+      animation: {
+        duration: 1000,
+        easing: 'easeInOutQuart'
+      },
+      plugins: { 
+        legend: { position: "bottom", labels: { padding: 15, font: { size: 12, weight: 'bold' } } },
+        tooltip: {
+          backgroundColor: 'rgba(0,0,0,0.8)',
+          titleFont: { size: 13, weight: 'bold' },
+          bodyFont: { size: 12 },
+          padding: 12,
+          callbacks: { label: ctx => `${ctx.label}: ${ctx.parsed} runs (${(ctx.parsed / (failures + safe) * 100).toFixed(1)}%)` }
+        }
+      }
     }
   });
 }
@@ -314,29 +785,51 @@ function buildBarChart(probs) {
   barChart = new Chart(ctx, {
     type: "bar",
     data: {
-      labels: ["0–20%", "20–40%", "40–60%", "60–80%", "80–100%"],
+      labels: ["🟢 0-20%", "🟡 20-40%", "🟠 40-60%", "🔶 60-80%", "🔴 80-100%"],
       datasets: [{
         label: "Number of Runs",
         data: buckets,
         backgroundColor: [
-          "rgba(34,197,94,0.7)",
-          "rgba(132,225,188,0.7)",
-          "rgba(245,158,11,0.7)",
-          "rgba(249,115,22,0.7)",
-          "rgba(239,68,68,0.7)",
+          "#22c55e",
+          "#84e1bc",
+          "#f59e0b",
+          "#f97316",
+          "#ef4444"
         ],
-        borderColor:  ["#22c55e","#84e1bc","#f59e0b","#f97316","#ef4444"],
-        borderWidth:  2,
-        borderRadius: 6
+        borderColor: ["#16a34a", "#6ee7b7", "#d97706", "#ea580c", "#dc2626"],
+        borderWidth: 2,
+        borderRadius: 8,
+        hoverBackgroundColor: ["#4ade80", "#a7f3d0", "#fbbf24", "#fb923c", "#f87171"]
       }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
+      animation: {
+        duration: 1100,
+        easing: 'easeInOutQuart',
+        delay: (ctx) => ctx.dataIndex * 100
+      },
+      plugins: { 
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: 'rgba(0,0,0,0.8)',
+          titleFont: { size: 13, weight: 'bold' },
+          bodyFont: { size: 12 },
+          padding: 12,
+          callbacks: { label: ctx => `Runs: ${ctx.parsed.y}` }
+        }
+      },
       scales: {
-        y: { beginAtZero: true, ticks: { stepSize: 1 } },
-        x: { title: { display: true, text: "Failure Probability Range" } }
+        y: { 
+          beginAtZero: true, 
+          grid: { color: 'rgba(255,255,255,0.05)' },
+          ticks: { stepSize: 1 } 
+        },
+        x: { 
+          grid: { display: false },
+          title: { display: true, text: "Failure Probability Range", font: { size: 12, weight: 'bold' } } 
+        }
       }
     }
   });
@@ -360,20 +853,53 @@ function buildErrorDistChart(errors) {
         label: "Run Count",
         data: sorted.map(k => counts[k]),
         backgroundColor: sorted.map(k =>
-          k >= 3 ? "rgba(239,68,68,0.7)" :
-          k >= 1 ? "rgba(245,158,11,0.7)" :
-                   "rgba(34,197,94,0.7)"
+          k >= 3 ? "#ef4444" :
+          k >= 1 ? "#f59e0b" :
+                   "#22c55e"
         ),
-        borderRadius: 6,
-        borderWidth:  0
+        borderColor: sorted.map(k =>
+          k >= 3 ? "#dc2626" :
+          k >= 1 ? "#d97706" :
+                   "#16a34a"
+        ),
+        borderWidth: 2,
+        borderRadius: 8,
+        hoverBackgroundColor: sorted.map(k =>
+          k >= 3 ? "#f87171" :
+          k >= 1 ? "#fbbf24" :
+                   "#4ade80"
+        )
       }]
     },
     options: {
       indexAxis: "y",
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
-      scales: { x: { beginAtZero: true, ticks: { stepSize: 1 } } }
+      animation: {
+        duration: 1000,
+        easing: 'easeInOutQuart',
+        delay: (ctx) => ctx.dataIndex * 100
+      },
+      plugins: { 
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: 'rgba(0,0,0,0.8)',
+          titleFont: { size: 13, weight: 'bold' },
+          bodyFont: { size: 12 },
+          padding: 12,
+          callbacks: { label: ctx => `Count: ${ctx.parsed.x}` }
+        }
+      },
+      scales: { 
+        x: { 
+          beginAtZero: true, 
+          grid: { color: 'rgba(255,255,255,0.05)' },
+          ticks: { stepSize: 1 } 
+        },
+        y: {
+          grid: { display: false }
+        }
+      }
     }
   });
 }
@@ -396,63 +922,72 @@ async function loadAllHistory() {
       return;
     }
 
-    if (rows.length === 0) {
-      document.getElementById("history-tbody").innerHTML =
-        `<tr><td colspan="9"
-          style="text-align:center;color:var(--muted);padding:30px;">
-          No predictions yet. Run a prediction first.
-        </td></tr>`;
-      document.getElementById("history-count").textContent = "Showing 0 records";
-      return;
-    }
+    // store raw rows for drill-down filtering
+    window.lastAllHistoryRows = rows.slice();
 
-    const filterVal = document.getElementById("filter-result").value;
-    if (filterVal === "failure") rows = rows.filter(r => r.prediction === 1);
-    if (filterVal === "safe")    rows = rows.filter(r => r.prediction === 0);
-
-    const sortVal = document.getElementById("filter-sort").value;
-    if (sortVal === "oldest")  rows = rows.slice().reverse();
-    if (sortVal === "highest") rows = rows.slice().sort((a, b) => b.probability - a.probability);
-    if (sortVal === "lowest")  rows = rows.slice().sort((a, b) => a.probability - b.probability);
-
-    document.getElementById("history-count").textContent =
-      `Showing ${rows.length} record${rows.length !== 1 ? "s" : ""}`;
-
-    const tbody = document.getElementById("history-tbody");
-    tbody.innerHTML = "";
-
-    rows.forEach(r => {
-      const prob   = parseFloat(r.probability);
-      const isRisk = r.prediction === 1;
-      const badge  = isRisk
-        ? `<span class="badge badge-failure">🔴 FAILURE</span>`
-        : `<span class="badge badge-safe">🟢 SAFE</span>`;
-
-      const probColor =
-        prob >= 0.8 ? "#ef4444" :
-        prob >= 0.5 ? "#f59e0b" :
-        prob >= 0.2 ? "#84e1bc" : "#22c55e";
-
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td style="color:var(--muted)">${r.id}</td>
-        <td style="color:var(--muted);font-size:0.78rem;">${r.timestamp || "—"}</td>
-        <td><span style="color:${r.error_count   >= 3 ? "#ef4444" : "var(--text)"}">
-          ${r.error_count}</span></td>
-        <td><span style="color:${r.warning_count >= 5 ? "#f59e0b" : "var(--text)"}">
-          ${r.warning_count}</span></td>
-        <td>${r.dependency_downloads}</td>
-        <td>${r.install_steps}</td>
-        <td>${r.has_git_clone}</td>
-        <td><span style="color:${probColor}; font-weight:700;">
-          ${(prob * 100).toFixed(1)}%</span></td>
-        <td>${badge}</td>`;
-      tbody.appendChild(tr);
-    });
+    renderHistoryRows(rows);
 
   } catch (err) {
     console.error("History error:", err);
   }
+}
+
+
+function renderHistoryRows(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    document.getElementById("history-tbody").innerHTML =
+      `<tr><td colspan="9"
+        style="text-align:center;color:var(--muted);padding:30px;">
+        No predictions yet. Run a prediction first.
+      </td></tr>`;
+    document.getElementById("history-count").textContent = "Showing 0 records";
+    return;
+  }
+
+  let filtered = rows.slice();
+  const filterVal = document.getElementById("filter-result").value;
+  if (filterVal === "failure") filtered = filtered.filter(r => r.prediction === 1);
+  if (filterVal === "safe")    filtered = filtered.filter(r => r.prediction === 0);
+
+  const sortVal = document.getElementById("filter-sort").value;
+  if (sortVal === "oldest")  filtered = filtered.slice().reverse();
+  if (sortVal === "highest") filtered = filtered.slice().sort((a, b) => b.probability - a.probability);
+  if (sortVal === "lowest")  filtered = filtered.slice().sort((a, b) => a.probability - b.probability);
+
+  document.getElementById("history-count").textContent =
+    `Showing ${filtered.length} record${filtered.length !== 1 ? "s" : ""}`;
+
+  const tbody = document.getElementById("history-tbody");
+  tbody.innerHTML = "";
+
+  filtered.forEach(r => {
+    const prob   = parseFloat(r.probability);
+    const isRisk = r.prediction === 1;
+    const badge  = isRisk
+      ? `<span class="badge badge-failure">🔴 FAILURE</span>`
+      : `<span class="badge badge-safe">🟢 SAFE</span>`;
+
+    const probColor =
+      prob >= 0.8 ? "#ef4444" :
+      prob >= 0.5 ? "#f59e0b" :
+      prob >= 0.2 ? "#84e1bc" : "#22c55e";
+
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td style="color:var(--muted)">${r.id}</td>
+      <td style="color:var(--muted);font-size:0.78rem;">${r.timestamp || "—"}</td>
+      <td><span style="color:${r.error_count   >= 3 ? "#ef4444" : "var(--text)"}">
+        ${r.error_count}</span></td>
+      <td><span style="color:${r.warning_count >= 5 ? "#f59e0b" : "var(--text)"}">
+        ${r.warning_count}</span></td>
+      <td>${r.dependency_downloads}</td>
+      <td>${r.install_steps}</td>
+      <td>${r.has_git_clone}</td>
+      <td><span style="color:${probColor}; font-weight:700;">
+        ${(prob * 100).toFixed(1)}%</span></td>
+      <td>${badge}</td>`;
+    tbody.appendChild(tr);
+  });
 }
 
 // ════════════════════════════════
@@ -661,6 +1196,14 @@ function buildGithubTable(results) {
 // ════════════════════════════════
 async function loadModelStats() {
   try {
+    const mlLoading = document.getElementById("ml-charts-loading");
+    const mlGrid = document.getElementById("ml-charts-grid");
+    if (mlLoading) {
+      mlLoading.style.display = "block";
+      mlLoading.textContent = "⏳ Generating charts…";
+    }
+    if (mlGrid) mlGrid.style.display = "none";
+
     const res  = await fetch("/model-stats");
     const data = await res.json();
 
@@ -824,9 +1367,108 @@ async function loadModelStats() {
       }
     });
 
+    if (typeof loadMatplotlibCharts === "function") {
+      await loadMatplotlibCharts();
+    }
+
   } catch (err) {
     console.error("Model stats error:", err);
+    const mlLoading = document.getElementById("ml-charts-loading");
+    if (mlLoading) {
+      mlLoading.style.display = "block";
+      mlLoading.textContent = "⚠️ Could not load model diagnostics.";
+    }
   }
+}
+
+// -----------------------------
+// Helper utilities: drill-down, export
+// -----------------------------
+// Generic handler when a chart canvas is clicked. Supports probability distribution (pd) drill-down.
+function handleCanvasClickChart(chartInstance, canvasEl, opts={}){
+  try{
+    if (!chartInstance) return;
+    if (opts && opts.chart === 'pd'){
+      // accessibility-friendly prompt fallback
+      const bucket = prompt('Enter bucket index 0..4 to filter history (0 = 0-20%, 4 = 80-100%)');
+      const idx = parseInt(bucket);
+      if (isNaN(idx) || idx < 0 || idx > 4) return;
+      applyProbabilityBucketFilter(idx);
+    }
+  }catch(e){console.error('handleCanvasClickChart error',e)}
+}
+
+function applyProbabilityBucketFilter(idx){
+  fetch('/history/all').then(r=>r.json()).then(rows=>{
+    if (!Array.isArray(rows)) return;
+    const buckets = [ [0,0.2], [0.2,0.4], [0.4,0.6], [0.6,0.8], [0.8,1.01] ];
+    const range = buckets[idx];
+    const filtered = rows.filter(r=> {
+      const p = parseFloat(r.probability);
+      return p >= range[0] && p < range[1];
+    });
+    renderHistoryRows(filtered);
+    showTab('history');
+  }).catch(err=>console.error('applyProbabilityBucketFilter',err));
+}
+
+// Utility: download canvas PNG
+function downloadCanvasPNG(canvasId, filename){
+  const c = document.getElementById(canvasId);
+  if (!c) return;
+  const url = c.toDataURL('image/png');
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename || 'chart.png';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+// Utility: export arrays to CSV and trigger download
+function exportCSV(filename, headers, rows){
+  const lines = [];
+  if (headers && headers.length) lines.push(headers.join(','));
+  rows.forEach(r=>{ lines.push(r.map(cell => typeof cell === 'string' ? '"'+cell.replace(/"/g,'""')+'"' : cell).join(',')); });
+  const blob = new Blob([lines.join('\n')], {type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename || 'data.csv'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+}
+
+function exportChartData(chartKey){
+  fetch('/charts/data').then(r=>r.json()).then(data=>{
+    if (!data) return;
+    if (chartKey === 'roc'){
+      const fpr = data.roc.fpr || [];
+      const tpr = data.roc.tpr || [];
+      const rows = fpr.map((v,i)=>[v, tpr[i] || '']);
+      exportCSV('roc.csv', ['fpr','tpr'], rows);
+    } else if (chartKey === 'confusion'){
+      const labels = ['TN','FP','FN','TP'];
+      const vals = (data.confusion && data.confusion.matrix && data.confusion.matrix.flat()) || [];
+      const rows = labels.map((l,i)=>[l, vals[i] || 0]);
+      exportCSV('confusion.csv', ['label','value'], rows);
+    } else if (chartKey === 'fi'){
+      const names = (data.feature_importance && data.feature_importance.names) || [];
+      const vals  = (data.feature_importance && data.feature_importance.importances) || [];
+      const rows = names.map((n,i)=>[n, vals[i] || 0]);
+      exportCSV('feature_importance.csv', ['feature','importance'], rows);
+    } else if (chartKey === 'pr'){
+      const recall = (data.precision_recall && data.precision_recall.recall) || [];
+      const precision = (data.precision_recall && data.precision_recall.precision) || [];
+      const rows = recall.map((r,i)=>[r, precision[i] || '']);
+      exportCSV('precision_recall.csv', ['recall','precision'], rows);
+    } else if (chartKey === 'mc'){
+      const models = data.model_comparison || {};
+      const rows = Object.keys(models).map(m=>[m, models[m].accuracy || 0, models[m].precision || 0, models[m].recall || 0]);
+      exportCSV('model_comparison.csv', ['model','accuracy','precision','recall'], rows);
+    } else if (chartKey === 'pd'){
+      const probs = data.probability_dist || [];
+      const rows = probs.map(p=>[p]);
+      exportCSV('probability_distribution.csv', ['probability'], rows);
+    }
+  }).catch(err=>console.error('exportChartData',err));
 }
 
 // ════════════════════════════════

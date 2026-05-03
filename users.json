@@ -1,7 +1,22 @@
 {
   "admin": {
     "username": "admin",
-    "password": "$2b$12$5AniOAR6kEeAyAb3WSEWQ.a6Fpn.DV3qlRL/bnxkt3Fy2cglKQF0e",
+    "password": "$2b$12$0miWjbb.5U2tfZhVPL98G.tjbnFKJqQTBSrkkmztXzUWWR0ooRya6",
     "role": "admin"
+  },
+  "chart-test-user": {
+    "username": "chart-test-user",
+    "password": "$2b$12$6JYvmB9F5SBNSvSSMCzAzeWXy2aCvvf3s21YhN1VXeHBag7Ba4V7S",
+    "role": "user"
+  },
+  "chart-test-user2": {
+    "username": "chart-test-user2",
+    "password": "$2b$12$0Pds57x0IhBi7MNYnZeR7u/Uk27mdGY6z71xl7qHeFHdlP44DrLuq",
+    "role": "user"
+  },
+  "copilot-debug": {
+    "username": "copilot-debug",
+    "password": "$2b$12$112JyqwSJTlj07z.0h1POe7mYTKneeMrnYiTXa18vOW7ySTYL9Ebu",
+    "role": "user"
   }
 }

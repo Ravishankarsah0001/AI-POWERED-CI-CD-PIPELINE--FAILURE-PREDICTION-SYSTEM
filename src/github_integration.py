@@ -6,6 +6,7 @@ import io
 from src.real_log_parser import parse_logs_to_features
 
 GITHUB_API = "https://api.github.com"
+DEBUG_GITHUB = os.getenv("DEBUG_GITHUB", "0") == "1"
 
 # -----------------------------
 # MULTI TOKEN SUPPORT (UPDATED)
@@ -30,8 +31,8 @@ def get_token_for_repo(repo):
 def _headers(repo=None, token=None):
     token = token or get_token_for_repo(repo)
 
-    # 🔍 DEBUG LOG (ADD HERE)
-    print(f"[DEBUG] Repo: {repo} | Token: {'YES' if token else 'NO'}")
+    if DEBUG_GITHUB:
+        print(f"[DEBUG] Repo: {repo} | Token configured: {'YES' if token else 'NO'}")
 
     # Private repo → use token
     if token:
@@ -51,17 +52,27 @@ def _headers(repo=None, token=None):
 # -----------------------------
 def get_latest_workflow_runs(repo, token=None):
     try:
-        headers = _headers(repo, token)
-
         url = f"{GITHUB_API}/repos/{repo}/actions/runs?per_page=20"
+
+        headers = _headers(repo, token)
         response = requests.get(url, headers=headers, timeout=10)
 
+        # If caller supplied a token that is invalid/expired, retry once
+        # without auth so public repositories still work.
+        if response.status_code == 401 and token:
+            response = requests.get(url, headers=_headers(repo, None), timeout=10)
+
         if response.status_code == 401:
-            return {"error": "Unauthorized access. Private repo requires valid token."}
+            return {
+                "error": (
+                    "Unauthorized GitHub token or insufficient permissions. "
+                    "If this is a public repo, clear the token and retry."
+                )
+            }
         if response.status_code == 403:
             return {"error": "Rate limit exceeded or access forbidden."}
         if response.status_code == 404:
-            return {"error": f"Repository '{repo}' not found."}
+            return {"error": f"Repository '{repo}' not found or not accessible."}
         if response.status_code != 200:
             return {"error": f"GitHub API returned {response.status_code}"}
 
@@ -91,7 +102,7 @@ def get_workflow_logs(repo, run_id, token=None):
 
         return response.content
 
-    except:
+    except requests.RequestException:
         return None
 
 
@@ -109,7 +120,7 @@ def extract_log_text(zip_bytes):
 
         return logs.lower()
 
-    except:
+    except (zipfile.BadZipFile, OSError, RuntimeError, ValueError):
         return ""
 
 
