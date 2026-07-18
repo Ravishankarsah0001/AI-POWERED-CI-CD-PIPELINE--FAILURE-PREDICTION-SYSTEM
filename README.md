@@ -120,6 +120,21 @@ python src/train_model.py
 python run.py
 ```
 
+### Docker
+
+```bash
+docker build -t ci-cd-dashboard .
+docker run -p 5000:5000 ci-cd-dashboard
+```
+
+### Production-style deployment
+
+The app now supports environment variables for host, port, and debug mode:
+
+```bash
+HOST=0.0.0.0 PORT=5000 DEBUG=0 python run.py
+```
+
 Expected output:
 
 ```text
