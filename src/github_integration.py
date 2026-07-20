@@ -52,36 +52,62 @@ def _headers(repo=None, token=None):
 # -----------------------------
 def get_latest_workflow_runs(repo, token=None):
     try:
-        url = f"{GITHUB_API}/repos/{repo}/actions/runs?per_page=20"
-
-        headers = _headers(repo, token)
-        response = requests.get(url, headers=headers, timeout=10)
-
-        # If caller supplied a token that is invalid/expired, retry once
-        # without auth so public repositories still work.
-        if response.status_code == 401 and token:
-            response = requests.get(url, headers=_headers(repo, None), timeout=10)
-
-        if response.status_code == 401:
-            return {
-                "error": (
-                    "Unauthorized GitHub token or insufficient permissions. "
-                    "If this is a public repo, clear the token and retry."
-                )
-            }
-        if response.status_code == 403:
-            return {"error": "Rate limit exceeded or access forbidden."}
-        if response.status_code == 404:
-            return {"error": f"Repository '{repo}' not found or not accessible."}
-        if response.status_code != 200:
-            return {"error": f"GitHub API returned {response.status_code}"}
-
-        runs = response.json().get("workflow_runs", [])
-
+        runs = fetch_workflow_runs(repo, token=token, per_page=20, max_pages=1)
+        if isinstance(runs, dict):
+            return runs
         if not runs:
             return {"error": "No workflow runs found"}
-
         return runs[:20]
+
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def fetch_workflow_runs(repo, token=None, per_page=100, max_pages=5):
+    try:
+        headers = _headers(repo, token)
+        all_runs = []
+
+        for page in range(1, max_pages + 1):
+            url = f"{GITHUB_API}/repos/{repo}/actions/runs"
+            response = requests.get(
+                url,
+                headers=headers,
+                params={"per_page": per_page, "page": page},
+                timeout=10,
+            )
+
+            if response.status_code == 401 and token:
+                response = requests.get(
+                    url,
+                    headers=_headers(repo, None),
+                    params={"per_page": per_page, "page": page},
+                    timeout=10,
+                )
+
+            if response.status_code == 401:
+                return {
+                    "error": (
+                        "Unauthorized GitHub token or insufficient permissions. "
+                        "If this is a public repo, clear the token and retry."
+                    )
+                }
+            if response.status_code == 403:
+                return {"error": "Rate limit exceeded or access forbidden."}
+            if response.status_code == 404:
+                return {"error": f"Repository '{repo}' not found or not accessible."}
+            if response.status_code != 200:
+                return {"error": f"GitHub API returned {response.status_code}"}
+
+            page_runs = response.json().get("workflow_runs", [])
+            if not page_runs:
+                break
+
+            all_runs.extend(page_runs)
+            if len(page_runs) < per_page:
+                break
+
+        return all_runs
 
     except Exception as e:
         return {"error": str(e)}
@@ -125,29 +151,6 @@ def extract_log_text(zip_bytes):
 
 
 # -----------------------------
-# ROOT CAUSE DETECTION
-# -----------------------------
-def detect_root_cause(log):
-    if not log:
-        return "Unknown"
-
-    if "npm err" in log or "pip error" in log:
-        return "Dependency Failure"
-    if "test failed" in log:
-        return "Test Failure"
-    if "segmentation fault" in log:
-        return "Runtime Crash"
-    if "permission denied" in log:
-        return "Permission Issue"
-    if "timeout" in log:
-        return "Timeout"
-    if "error" in log:
-        return "Build Error"
-
-    return "None"
-
-
-# -----------------------------
 # PARSE LOGS → FEATURES
 # -----------------------------
 def parse_logs(log):
@@ -161,7 +164,7 @@ def parse_logs(log):
         "dependency_downloads": features.get("dependency_downloads", 20),
         "install_steps": features.get("install_steps", 1),
         "has_git_clone": features.get("has_git_clone", 0),
-        "root_cause": features.get("root_cause", detect_root_cause(log)),
+        "root_cause": features.get("root_cause", "Unknown"),
     }
 
 

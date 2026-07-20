@@ -13,12 +13,16 @@ Integrations added vs original:
 import sys
 import os
 import json
+import time
+from datetime import datetime
+from pathlib import Path
 
 # Load .env before anything else
 from dotenv import load_dotenv
 load_dotenv()
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SETTINGS_PATH = os.path.join(BASE_DIR, "settings.json")
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
@@ -27,7 +31,7 @@ import pandas as pd
 from flask import Flask, request, jsonify, render_template
 from flask_login import login_required, current_user
 
-from src.predict import predict_failure, predict_from_github, get_suggestions
+from src.predict import predict_failure, predict_from_github, get_suggestions, predict_from_jenkins
 from src.jenkins_integration import get_jenkins_builds, test_jenkins_connection
 from app.auth import init_auth
 from app.database import (
@@ -52,6 +56,7 @@ def create_app() -> Flask:
     app.secret_key = os.getenv("SECRET_KEY") or _warn_and_generate_key()
 
     app.config["THRESHOLD"] = 0.5
+    app.config["_start_time"] = time.time()
 
     # Authentication (Flask-Login + bcrypt)
     init_auth(app)
@@ -85,6 +90,28 @@ def _text_or_default(value, default="") -> str:
     if value is None:
         value = default
     return str(value).strip()
+
+
+def _load_settings() -> dict:
+    if not os.path.exists(SETTINGS_PATH):
+        return {"theme": "dark", "auto_refresh": True}
+    try:
+        with open(SETTINGS_PATH) as handle:
+            payload = json.load(handle)
+            return {
+                "theme": payload.get("theme", "dark"),
+                "auto_refresh": bool(payload.get("auto_refresh", True)),
+            }
+    except Exception:
+        return {"theme": "dark", "auto_refresh": True}
+
+
+def _save_settings(settings: dict) -> dict:
+    payload = _load_settings()
+    payload.update(settings)
+    with open(SETTINGS_PATH, "w") as handle:
+        json.dump(payload, handle, indent=2)
+    return payload
 
 
 def _engineer_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -251,58 +278,17 @@ def _register_routes(app: Flask):
             if not job_name:
                 return jsonify({"error": "job_name is required"}), 400
 
-            raw_builds = get_jenkins_builds(
+            results = predict_from_jenkins(
                 jenkins_url, job_name, user, token, max_builds
             )
 
-            if isinstance(raw_builds, dict) and "error" in raw_builds:
-                return jsonify(raw_builds), 400
-
-            # Run ML prediction on each build's features
-            enriched = []
-            for build in raw_builds:
-                result = predict_failure(
-                    error_count=build.get("error_count", 0),
-                    warning_count=build.get("warning_count", 0),
-                    dependency_downloads=build.get("dependency_downloads", 20),
-                    install_steps=build.get("install_steps", 1),
-                    has_git_clone=build.get("has_git_clone", 1),
-                )
-
-                conclusion = build.get("conclusion", "unknown")
-                building   = build.get("building", False)
-
-                if building:
-                    result["prediction"]  = 0
-                    result["probability"] = 0.2
-                    result["risk_level"]  = "RUNNING"
-                else:
-                    # Preserve the model's raw score so every Jenkins build keeps
-                    # its own probability instead of collapsing into a fixed band.
-                    p = result["probability"]
-                    result["prediction"] = 1 if p >= 0.5 else 0
-                    result["risk_level"] = (
-                        "LOW" if p < 0.3 else "MEDIUM" if p < 0.6 else "HIGH"
-                    )
-
-                result["run_name"]   = build.get("run_name",    "Build")
-                result["conclusion"] = conclusion
-                result["status"]     = build.get("status", "completed")
-                result["root_cause"] = build.get("root_cause", result.get("root_cause", "Unknown"))
-                result["suggestions"] = get_suggestions(
-                    build.get("error_count", 0),
-                    build.get("warning_count", 0),
-                    build.get("dependency_downloads", 20),
-                    build.get("install_steps", 1),
-                    build.get("has_git_clone", 1),
-                    result["probability"]
-                )
-                enriched.append(result)
+            if isinstance(results, dict) and "error" in results:
+                return jsonify(results), 400
 
             return jsonify({
                 "jenkins_url": jenkins_url,
                 "job_name":    job_name,
-                "results":     enriched
+                "results":     results
             })
 
         except Exception as exc:
@@ -430,11 +416,103 @@ def _register_routes(app: Flask):
         except Exception as exc:
             return jsonify({"error": str(exc)}), 500
 
+    @app.route("/history/export")
+    @login_required
+    def history_export():
+        try:
+            rows = get_all_predictions()
+            records = [_row_to_dict(r) for r in rows]
+
+            import csv
+            import io
+            from flask import Response
+
+            output = io.StringIO()
+            writer = csv.DictWriter(
+                output,
+                fieldnames=[
+                    "id", "timestamp", "error_count", "warning_count",
+                    "dependency_downloads", "install_steps", "has_git_clone",
+                    "probability", "prediction"
+                ],
+            )
+            writer.writeheader()
+            for row in records:
+                writer.writerow(row)
+
+            response = Response(output.getvalue(), mimetype="text/csv")
+            response.headers["Content-Disposition"] = "attachment; filename=ci_cd_history_export.csv"
+            return response
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
+
     @app.route("/summary")
     @login_required
     def summary():
         try:
             return jsonify(get_summary_stats())
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
+
+    @app.route("/settings", methods=["GET", "POST"])
+    @login_required
+    def settings():
+        if request.method == "POST":
+            payload = _request_payload()
+            saved = _save_settings({
+                "theme": payload.get("theme", "dark"),
+                "auto_refresh": bool(payload.get("auto_refresh", True)),
+            })
+            return jsonify(saved)
+        return jsonify(_load_settings())
+
+    @app.route("/alerts/recent")
+    @login_required
+    def recent_alerts():
+        try:
+            rows = get_all_predictions()
+            alerts = []
+            for row in rows[:5]:
+                record = _row_to_dict(row)
+                if int(record.get("prediction", 0)) == 1 or float(record.get("probability", 0)) >= 0.7:
+                    alerts.append({
+                        "id": record["id"],
+                        "title": "High-risk pipeline detected",
+                        "message": f"Prediction #{record['id']} showed a {round(float(record.get('probability', 0)) * 100, 1)}% failure risk.",
+                        "severity": "high" if float(record.get("probability", 0)) >= 0.8 else "medium",
+                        "timestamp": record.get("timestamp") or datetime.utcnow().isoformat(),
+                    })
+            return jsonify(alerts)
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
+
+    @app.route("/model/versions")
+    def model_versions():
+        try:
+            versions = []
+            results_path = os.path.join(BASE_DIR, "models", "results.json")
+            if os.path.exists(results_path):
+                with open(results_path) as handle:
+                    payload = json.load(handle)
+                    models = payload.get("models", {})
+                    for name, values in models.items():
+                        versions.append({
+                            "name": name,
+                            "accuracy": values.get("accuracy"),
+                            "f1": values.get("f1"),
+                            "version": values.get("version", "v1"),
+                        })
+            if not versions:
+                versions.append({
+                    "name": "baseline-model",
+                    "accuracy": None,
+                    "f1": None,
+                    "version": "v1",
+                })
+            return jsonify({
+                "current_version": versions[0].get("version", "v1"),
+                "versions": versions,
+            })
         except Exception as exc:
             return jsonify({"error": str(exc)}), 500
 
@@ -456,6 +534,48 @@ def _register_routes(app: Flask):
             "status": "running",
             "user":   current_user.username if current_user.is_authenticated else "anonymous"
         })
+
+    @app.route("/health/summary")
+    def health_summary():
+        try:
+            import time
+            from app.database import DB_PATH, get_summary_stats
+
+            model_path = os.path.join(BASE_DIR, "models", "model.pkl")
+            model_ok = os.path.exists(model_path)
+
+            db_ok = os.path.exists(DB_PATH)
+            status = "ok" if model_ok and db_ok else "degraded"
+            summary = get_summary_stats()
+            recommendations = []
+
+            if summary.get("failure_rate", 0) > 50:
+                recommendations.append("Prioritize the highest-risk recent predictions and inspect failing build logs immediately.")
+            if summary.get("avg_prob", 0) > 60:
+                recommendations.append("Review recent feature trends and tune the model thresholds for better precision.")
+            if not model_ok:
+                recommendations.append("Train or restore the model artifact to restore full predictive coverage.")
+            if not db_ok:
+                recommendations.append("Rebuild the local database file so history and summary metrics can be stored reliably.")
+            if not recommendations:
+                recommendations.append("The system is healthy and no immediate intervention is required.")
+
+            return jsonify({
+                "status": status,
+                "database": "ok" if db_ok else "missing",
+                "model": "ok" if model_ok else "missing",
+                "uptime_seconds": int(time.time() - app.config.get("_start_time", time.time())),
+                "checks": {
+                    "app": "ok",
+                    "database": "ok" if db_ok else "missing",
+                    "model": "ok" if model_ok else "missing",
+                },
+                "summary": summary,
+                "recommendations": recommendations,
+                "message": "All core services are operational" if status == "ok" else "One or more services require attention",
+            })
+        except Exception as exc:
+            return jsonify({"status": "error", "error": str(exc)}), 500
 
 
 def _row_to_dict(r) -> dict:

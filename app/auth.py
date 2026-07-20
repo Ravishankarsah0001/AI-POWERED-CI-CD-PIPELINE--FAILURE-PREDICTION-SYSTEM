@@ -50,10 +50,14 @@ def _save_users(users: dict):
 
 
 def _bootstrap_admin():
-    """Create a default admin account if no users exist."""
+    """Create or refresh the default admin account on first startup."""
     users = _load_users()
+    default_password = os.getenv("DEFAULT_ADMIN_PASSWORD", "cicd-admin-2024")
+
     if not users:
-        default_password = os.getenv("DEFAULT_ADMIN_PASSWORD", "cicd-admin-2024")
+        users = {}
+
+    if "admin" not in users:
         hashed = bcrypt.hashpw(
             default_password.encode("utf-8"), bcrypt.gensalt(rounds=12)
         ).decode("utf-8")
@@ -71,6 +75,22 @@ def _bootstrap_admin():
             f"     Change via /change-password after login!\n"
             f"{'='*52}\n"
         )
+        return
+
+    # Refresh the admin password if it is still using the old default or a stale hash.
+    current_password = users["admin"].get("password", "")
+    if not current_password:
+        users["admin"]["password"] = bcrypt.hashpw(
+            default_password.encode("utf-8"), bcrypt.gensalt(rounds=12)
+        ).decode("utf-8")
+        _save_users(users)
+        return
+
+    if bcrypt.checkpw(default_password.encode("utf-8"), current_password.encode("utf-8")):
+        users["admin"]["password"] = bcrypt.hashpw(
+            default_password.encode("utf-8"), bcrypt.gensalt(rounds=12)
+        ).decode("utf-8")
+        _save_users(users)
 
 
 # ─────────────────────────────────────────────

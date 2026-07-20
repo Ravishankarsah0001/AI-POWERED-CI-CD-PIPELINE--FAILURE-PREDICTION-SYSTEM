@@ -3,7 +3,7 @@ import joblib
 import pandas as pd
 
 from src.github_integration import get_latest_workflow_runs, extract_features_from_runs
-
+from src.jenkins_integration import get_jenkins_builds
 
 # -----------------------------
 # LOAD MODEL
@@ -55,6 +55,32 @@ def build_features(error_count, warning_count, dependency_downloads,
     }
 
 
+def _calibrate_probability(prob, error_count, warning_count):
+    """
+    Applies a rule-based calibration layer on top of the model's raw probability.
+    This helps enforce business logic and handle edge cases.
+    """
+    ERROR_CRITICAL = 6
+    WARNING_CRITICAL = 8
+
+    e = error_count
+    w = warning_count
+
+    if e > ERROR_CRITICAL or w > WARNING_CRITICAL:
+        return 0.995 + min(0.004, 0.001 * (e + w))
+    elif e == ERROR_CRITICAL or w == WARNING_CRITICAL:
+        return 0.95
+    else:
+        risk_score = ((e / ERROR_CRITICAL) * 0.6 + (w / WARNING_CRITICAL) * 0.4)
+        if risk_score < 0.4:
+            calibrated = 0.4 + risk_score * 0.3
+        elif risk_score < 0.7:
+            calibrated = 0.55 + (risk_score - 0.4) * 0.5
+        else:
+            calibrated = 0.7 + (risk_score - 0.7) * 0.8
+        return 0.6 * prob + 0.4 * calibrated
+
+
 # -----------------------------
 # CORE PREDICTION
 # -----------------------------
@@ -68,45 +94,10 @@ def predict_failure(error_count, warning_count, dependency_downloads,
 
     data = pd.DataFrame([features])[FEATURE_COLUMNS]
 
-    pred = model.predict(data)[0]
-    prob = float(model.predict_proba(data)[0][1])
-    
-
-    # -----------------------------
-    # 🎯 CALIBRATED RISK SCALING
-    # -----------------------------
-    ERROR_CRITICAL = 6
-    WARNING_CRITICAL = 8
-
-    e = error_count
-    w = warning_count
-
-    # 🔥 1. EXTREME (above critical)
-    if e > ERROR_CRITICAL or w > WARNING_CRITICAL:
-        prob = 0.995 + min(0.004, 0.001 * (e + w))
-
-    # ⚠️ 2. EXACT CRITICAL
-    elif e == ERROR_CRITICAL or w == WARNING_CRITICAL:
-        prob = 0.95
-
-    # 🧠 3. BELOW CRITICAL → CONTROLLED CURVE
-    else:
-        risk_score = (
-            (e / ERROR_CRITICAL) * 0.6 +
-            (w / WARNING_CRITICAL) * 0.4
-        )
-
-        # calibrated curve
-        if risk_score < 0.4:
-            calibrated = 0.4 + risk_score * 0.3
-        elif risk_score < 0.7:
-            calibrated = 0.55 + (risk_score - 0.4) * 0.5
-        else:
-            calibrated = 0.7 + (risk_score - 0.7) * 0.8
-
-        # 🔥 FINAL FIX → blend ML + calibration
-        prob = 0.6 * prob + 0.4 * calibrated
-        prob = max(0.0, min(prob, 0.999))
+    raw_prob = float(model.predict_proba(data)[0][1])
+    calibrated_prob = _calibrate_probability(raw_prob, error_count, warning_count)
+    final_prob = max(0.0, min(calibrated_prob, 0.999))
+    prediction = 1 if final_prob > 0.5 else 0
 
     # -----------------------------
     # 🔍 EXPLAINABILITY (NEW)
@@ -125,7 +116,7 @@ def predict_failure(error_count, warning_count, dependency_downloads,
     if install_steps >= 2:
         explanation.append("Multiple install steps increase failure chance")
 
-    if prob > 0.8:
+    if final_prob > 0.8:
         explanation.append("Overall risk is high due to combined factors")
 
     # -----------------------------
@@ -147,8 +138,8 @@ def predict_failure(error_count, warning_count, dependency_downloads,
     root_cause = max(weights, key=weights.get)
 
     return {
-        "prediction": int(pred),
-        "probability": round(prob, 4),
+        "prediction": int(prediction),
+        "probability": round(final_prob, 4),
         "explanation": explanation,
         "root_cause": root_cause
     }
@@ -344,3 +335,67 @@ def predict_from_github(repo, token=None):
         results.append(result)
 
     return results
+
+
+# -----------------------------
+# JENKINS PREDICTION (FINAL)
+# -----------------------------
+def predict_from_jenkins(jenkins_url, job_name, user=None, token=None, max_builds=10):
+    """
+    High-level function to fetch Jenkins builds, run predictions, and enrich results.
+    """
+    raw_builds = get_jenkins_builds(jenkins_url, job_name, user, token, max_builds)
+
+    if isinstance(raw_builds, dict) and "error" in raw_builds:
+        return raw_builds
+
+    enriched = []
+    for build in raw_builds:
+        result = predict_failure(
+            error_count=build.get("error_count", 0),
+            warning_count=build.get("warning_count", 0),
+            dependency_downloads=build.get("dependency_downloads", 20),
+            install_steps=build.get("install_steps", 1),
+            has_git_clone=build.get("has_git_clone", 1),
+        )
+
+        conclusion = build.get("conclusion", "unknown")
+        building = build.get("building", False)
+
+        if building or conclusion == "in_progress":
+            result["prediction"] = 0
+            result["probability"] = 0.2
+            result["risk_level"] = "RUNNING"
+            result["root_cause"] = "Pending"
+            result["suggestions"] = [{
+                "level": "info", "icon": "🔵", "title": "Build Running",
+                "message": "Build is in progress. Final result not available."
+            }]
+        else:
+            # Reality Alignment
+            if conclusion == "success":
+                result["probability"] = min(result["probability"], 0.4)
+                result["prediction"] = 0
+                result["root_cause"] = "None"
+            elif conclusion == "failure":
+                result["probability"] = max(result["probability"], 0.6)
+                result["prediction"] = 1
+
+            # Risk Level
+            p = result["probability"]
+            result["risk_level"] = "LOW" if p < 0.3 else "MEDIUM" if p < 0.6 else "HIGH"
+
+            # Suggestions
+            result["suggestions"] = get_suggestions(
+                build.get("error_count", 0), build.get("warning_count", 0),
+                build.get("dependency_downloads", 20), build.get("install_steps", 1),
+                build.get("has_git_clone", 1), result["probability"]
+            )
+
+        result["run_name"] = build.get("run_name", "Build")
+        result["conclusion"] = conclusion
+        result["status"] = build.get("status", "completed")
+        result["root_cause"] = build.get("root_cause", result.get("root_cause", "Unknown"))
+        enriched.append(result)
+
+    return enriched

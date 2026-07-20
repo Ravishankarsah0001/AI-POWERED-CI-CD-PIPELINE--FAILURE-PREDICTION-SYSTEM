@@ -5,7 +5,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
-<body>
+<body class="dashboard-page">
 
 <!-- ── SIDEBAR ── -->
 <div class="sidebar">
@@ -14,6 +14,7 @@
   <nav>
     <a class="nav-item active" onclick="showTab('predict')">🔮 Predict</a>
     <a class="nav-item"        onclick="showTab('analytics')">📊 Analytics</a>
+    <a class="nav-item"        onclick="showTab('insights')">🧠 Insights</a>
     <a class="nav-item"        onclick="showTab('history')">📋 History</a>
     <a class="nav-item"        onclick="showTab('github')">🌐 GitHub</a>
     <a class="nav-item"        onclick="showTab('jenkins')">🔧 Jenkins</a>
@@ -36,11 +37,58 @@
       <p>Enter your pipeline metrics to get an AI-powered failure prediction</p>
     </div>
 
+    <div class="card" style="margin-bottom:20px; padding:16px 20px;">
+      <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+        <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
+          <span style="font-weight:700;">Quick actions</span>
+          <button class="btn-secondary" onclick="showTab('analytics')">📊 Open analytics</button>
+          <button class="btn-secondary" onclick="showTab('history')">📋 View history</button>
+          <button class="btn-secondary" onclick="showTab('github')">🌐 Try GitHub analysis</button>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <label style="font-size:0.8rem; color:var(--muted);">Theme</label>
+          <select id="theme-select" onchange="saveSettings()">
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+          <label style="font-size:0.8rem; color:var(--muted);">Auto refresh</label>
+          <input id="auto-refresh-toggle" type="checkbox" onchange="saveSettings()">
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:18px; padding:18px 20px;">
+      <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+        <div>
+          <div style="font-size:0.82rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.08em;">Live snapshot</div>
+          <div style="font-size:1.05rem; font-weight:700; margin-top:4px;">Run risk analysis in seconds with guided insights.</div>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <span class="pill">⚡ Instant Prediction</span>
+          <span class="pill">📈 Trend Tracking</span>
+          <span class="pill">🛡️ Health Monitoring</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="onboarding-hint" class="card" style="display:none; margin-bottom:18px; padding:16px 20px; border-left:3px solid var(--accent);">
+      <div style="display:flex; justify-content:space-between; gap:12px; align-items:flex-start; flex-wrap:wrap;">
+        <div>
+          <div style="font-weight:700; margin-bottom:4px;">Getting started</div>
+          <div style="color:var(--muted); line-height:1.6;">Start with a few sample values, then open Analytics or Insights to review the results and recommendations.</div>
+        </div>
+        <button class="btn-secondary" onclick="dismissOnboardingHint()">Dismiss</button>
+      </div>
+    </div>
+
     <div class="predict-grid">
 
       <!-- Input Form -->
       <div class="card">
         <h3>Pipeline Inputs</h3>
+        <div class="info-box" style="margin-bottom:14px;">
+          <strong>Suggested use:</strong> enter recent CI metrics to estimate pipeline risk before a release.
+        </div>
         <div class="form-group">
           <label>Error Count</label>
           <div class="input-row">
@@ -86,7 +134,8 @@
       <div class="card" id="result-card">
         <h3>Prediction Result</h3>
         <div id="result-placeholder" style="color:var(--muted); text-align:center; padding:40px 0;">
-          Fill in the inputs and click<br><strong>Run Prediction</strong>
+          Fill in the inputs and click<br><strong>Run Prediction</strong><br><br>
+          <span style="font-size:0.82rem;">The result will include probability, root causes, and actionable steps.</span>
         </div>
 
         <div id="result-content" style="display:none;">
@@ -158,6 +207,14 @@
         <div class="stat-val" id="st-total">—</div>
         <div class="stat-label">Total Runs</div>
       </div>
+      <div class="stat-card blue">
+        <div class="stat-val" id="health-status">—</div>
+        <div class="stat-label">System Health</div>
+      </div>
+      <div class="stat-card purple">
+        <div class="stat-val" id="insight-risk">—</div>
+        <div class="stat-label">Risk Trend</div>
+      </div>
       <div class="stat-card red">
         <div class="stat-val" id="st-failures">—</div>
         <div class="stat-label">Failures</div>
@@ -205,6 +262,40 @@
     </div>
   </div>
 
+  <!-- ══════════════ INSIGHTS TAB ══════════════ -->
+  <div id="tab-insights" class="tab">
+    <div class="page-header">
+      <h1>🧠 Strategic Insights</h1>
+      <p>Explainable results, operational notes, and recommendations</p>
+    </div>
+
+    <div class="card" style="margin-bottom:20px;">
+      <h3>🧠 Executive Insights</h3>
+      <div id="insights-panel" style="color:var(--muted); line-height:1.7;"></div>
+    </div>
+
+    <div class="card" style="margin-bottom:20px;">
+      <h3>🛠️ System Status</h3>
+      <div id="system-status-panel" style="display:flex; flex-wrap:wrap; gap:12px;"></div>
+    </div>
+
+    <div class="card" style="margin-bottom:20px;">
+      <h3>🧭 Activity Feed</h3>
+      <div id="activity-feed" style="display:flex; flex-direction:column; gap:10px;"></div>
+    </div>
+
+    <div class="charts-grid">
+      <div class="card">
+        <h3>🚨 Recent Alerts</h3>
+        <div id="alerts-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+      </div>
+      <div class="card">
+        <h3>🧾 Model Versions</h3>
+        <div id="model-versions-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- ══════════════ HISTORY TAB ══════════════ -->
   <div id="tab-history" class="tab">
     <div class="page-header">
@@ -225,8 +316,9 @@
           <option value="highest">Highest Risk First</option>
           <option value="lowest">Lowest Risk First</option>
         </select>
+        <button class="btn-secondary" onclick="exportHistoryCSV()" style="margin-left:auto;">⬇️ Export CSV</button>
         <span id="history-count"
-              style="color:var(--muted); font-size:0.85rem; margin-left:auto;"></span>
+              style="color:var(--muted); font-size:0.85rem; margin-left:10px;"></span>
       </div>
     </div>
 

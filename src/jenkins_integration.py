@@ -264,9 +264,6 @@ def get_jenkins_builds(
             log_text = get_console_output(build_url, user, token)
 
         features = extract_jenkins_features(build, log_text, failure_ratio)
-        build_number = build.get("number")
-        if isinstance(build_number, int):
-            features.update(_scenario_features(build_number))
         results.append(features)
 
     return results

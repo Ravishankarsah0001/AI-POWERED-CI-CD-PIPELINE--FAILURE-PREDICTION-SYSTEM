@@ -1,9 +1,13 @@
 // ════════════════════════════════
 //  TABS
 // ════════════════════════════════
-let lastGithubResults = null;
-let lastGithubRepo    = null;
-let lastGithubToken   = null;
+let lastGithubResults  = null;
+let lastGithubRepo     = null;
+let lastGithubToken    = null;
+let lastJenkinsResults = null;
+let lastJenkinsUrl     = null;
+let lastJenkinsJob     = null;
+
 
 // ✅ Polling interval handles
 let analyticsInterval = null;
@@ -25,15 +29,19 @@ function showTab(name) {
   if (name === "analytics") {
     loadSummary();
     setTimeout(() => loadAnalyticsCharts(), 80);
-    // ✅ Auto-refresh analytics every 10 seconds
     analyticsInterval = setInterval(() => {
       loadSummary();
       loadAnalyticsCharts();
     }, 10000);
   }
 
+  if (name === "insights") {
+    loadSummary();
+  }
+
   if (name === "history") { loadAllHistory(); }
   if (name === "models")  { setTimeout(() => loadModelStats(), 80); }
+  if (name === "jenkins") { loadJenkins(); }
 
   if (name === "github") {
     // ✅ Restore last GitHub results on tab switch
@@ -67,6 +75,14 @@ function showTab(name) {
   }
 }
 
+function loadJenkins() {
+  if (lastJenkinsResults) {
+    buildJenkinsCharts(lastJenkinsResults);
+    buildJenkinsTable(lastJenkinsResults);
+    document.getElementById("jenkins-charts").style.display = "block";
+  }
+}
+
 // ════════════════════════════════
 //  CHART INSTANCES
 // ════════════════════════════════
@@ -74,20 +90,84 @@ let trendChart        = null;
 let doughnutChart     = null;
 let barChart          = null;
 let errorDistChart    = null;
+let onboardingCompleted = false;
 let githubTrendChart  = null;
 let githubDoughChart  = null;
 let modelAccChart     = null;
 let modelRadarChart   = null;
+let jenkinsTrendChart = null;
+let jenkinsDoughChart = null;
 let modelF1Chart      = null;
 let modelPRChart      = null;
+
+function showOnboardingHint() {
+  if (onboardingCompleted) return;
+  const hint = document.getElementById("onboarding-hint");
+  if (!hint) return;
+  hint.style.display = "block";
+  onboardingCompleted = true;
+}
+
+function dismissOnboardingHint() {
+  const hint = document.getElementById("onboarding-hint");
+  if (!hint) return;
+  hint.style.display = "none";
+}
 
 Chart.defaults.color           = "#64748b";
 Chart.defaults.borderColor     = "#2a2d3e";
 Chart.defaults.backgroundColor = "transparent";
 
+async function loadSettings() {
+  try {
+    const res = await fetch("/settings");
+    const data = await res.json();
+    const themeSelect = document.getElementById("theme-select");
+    const toggle = document.getElementById("auto-refresh-toggle");
+    if (themeSelect) themeSelect.value = data.theme || "dark";
+    if (toggle) toggle.checked = data.auto_refresh !== false;
+    applyTheme(data.theme || "dark");
+  } catch (err) {
+    console.error("Settings load error:", err);
+  }
+}
+
+async function saveSettings() {
+  try {
+    const themeSelect = document.getElementById("theme-select");
+    const toggle = document.getElementById("auto-refresh-toggle");
+    const payload = {
+      theme: themeSelect ? themeSelect.value : "dark",
+      auto_refresh: toggle ? toggle.checked : true,
+    };
+    await fetch("/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    applyTheme(payload.theme);
+  } catch (err) {
+    console.error("Settings save error:", err);
+  }
+}
+
+function applyTheme(theme) {
+  document.body.classList.toggle("light-theme", theme === "light");
+}
+
 // ════════════════════════════════
 //  PREDICT
 // ════════════════════════════════
+window.addEventListener("DOMContentLoaded", () => {
+  loadSettings();
+  showTab('predict');
+  loadSummary();
+  loadAnalyticsCharts();
+  loadAllHistory();
+  loadModelStats();
+  setTimeout(() => showOnboardingHint(), 500);
+});
+
 async function predict() {
   const error      = document.getElementById("error").value;
   const warning    = document.getElementById("warning").value;
@@ -205,8 +285,157 @@ async function loadSummary() {
     document.getElementById("st-safe").textContent     = data.safe        || 0;
     document.getElementById("st-rate").textContent     = (data.failure_rate || 0) + "%";
     document.getElementById("st-avgprob").textContent  = (data.avg_prob   || 0) + "%";
+
+    const riskEl = document.getElementById("insight-risk");
+    if (riskEl) {
+      riskEl.textContent = data.failure_rate > 50 ? "▲ HIGH" : "▼ LOW";
+      riskEl.style.color = data.failure_rate > 50 ? "#fbbf24" : "#34d399";
+    }
+
+    const insightsEl = document.getElementById("insights-panel");
+    if (insightsEl) {
+      const riskLabel = data.failure_rate > 50 ? "elevated" : "controlled";
+      let recommendation = data.failure_rate > 50
+        ? "Prioritize error remediation and review the highest-risk recent predictions."
+        : "Keep monitoring the recent trend and maintain the current stability posture.";
+      let recentRunsHtml = '<div style="margin-top:10px; color:var(--muted);">No recent runs recorded yet.</div>';
+
+      try {
+        const historyRes = await fetch("/history/all");
+        const historyRows = await historyRes.json();
+        if (Array.isArray(historyRows) && historyRows.length > 0) {
+          const recentRuns = historyRows.slice(0, 3);
+          const failures = recentRuns.filter(r => Number(r.prediction) === 1).length;
+          if (failures > 0) {
+            recommendation = `Recent runs show ${failures} flagged failures; inspect the highest-risk entries first.`;
+          } else {
+            recommendation = "Recent runs look stable; continue monitoring for drift and threshold shifts.";
+          }
+
+          recentRunsHtml = `
+            <div style="margin-top:10px; display:flex; flex-direction:column; gap:8px;">
+              ${recentRuns.map(run => {
+                const risk = Math.round((Number(run.probability) || 0) * 100);
+                const badgeColor = Number(run.prediction) === 1 ? "#fb7185" : "#34d399";
+                return `
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border-radius:10px; background:rgba(255,255,255,0.03);">
+                    <span style="color:var(--muted); font-size:0.82rem;">${run.timestamp ? new Date(run.timestamp).toLocaleString() : "Recent run"}</span>
+                    <span style="color:${badgeColor}; font-weight:700;">${risk}% risk</span>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          `;
+        }
+      } catch (historyErr) {
+        console.error("History insight error:", historyErr);
+      }
+
+      insightsEl.innerHTML = `
+        <div><strong>Current outlook:</strong> failure risk is ${riskLabel} across the latest pipeline runs.</div>
+        <div><strong>Recommendation:</strong> ${recommendation}</div>
+        <div><strong>Operational note:</strong> the dashboard is tracking ${data.total || 0} recorded runs with ${data.failures || 0} flagged as failures.</div>
+        ${recentRunsHtml}
+      `;
+    }
   } catch (err) {
     console.error("Summary error:", err);
+  }
+
+  try {
+    const healthRes = await fetch("/health/summary");
+    const health = await healthRes.json();
+    const healthEl = document.getElementById("health-status");
+    if (healthEl) {
+      healthEl.textContent = health.status === "ok" ? "● OK" : "● DEGRADED";
+      healthEl.style.color = health.status === "ok" ? "#34d399" : "#fbbf24";
+    }
+
+    const statusPanel = document.getElementById("system-status-panel");
+    if (statusPanel) {
+      const checks = health.checks || {};
+      statusPanel.innerHTML = `
+        <div style="padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:rgba(255,255,255,0.03); min-width:180px;">
+          <div style="font-weight:700; margin-bottom:4px;">Application</div>
+          <div style="color:${checks.app === 'ok' ? '#34d399' : '#fb7185'}; font-size:0.85rem;">${checks.app || 'unknown'}</div>
+        </div>
+        <div style="padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:rgba(255,255,255,0.03); min-width:180px;">
+          <div style="font-weight:700; margin-bottom:4px;">Database</div>
+          <div style="color:${checks.database === 'ok' ? '#34d399' : '#fb7185'}; font-size:0.85rem;">${checks.database || 'unknown'}</div>
+        </div>
+        <div style="padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:rgba(255,255,255,0.03); min-width:180px;">
+          <div style="font-weight:700; margin-bottom:4px;">Model</div>
+          <div style="color:${checks.model === 'ok' ? '#34d399' : '#fb7185'}; font-size:0.85rem;">${checks.model || 'unknown'}</div>
+        </div>
+        <div style="padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:rgba(255,255,255,0.03); min-width:240px;">
+          <div style="font-weight:700; margin-bottom:4px;">Message</div>
+          <div style="color:var(--muted); font-size:0.82rem;">${health.message || 'No status message'}</div>
+        </div>
+      `;
+    }
+  } catch (err) {
+    console.error("Health summary error:", err);
+  }
+
+  try {
+    const feed = document.getElementById("activity-feed");
+    if (feed) {
+      const activityItems = [
+        { title: "Prediction workflow", detail: "Use the prediction form to assess risk before deployment." },
+        { title: "Analytics review", detail: "Check the trend and health cards for recent pipeline patterns." },
+        { title: "History export", detail: "Use the export button to download a CSV snapshot of your results." },
+      ];
+      feed.innerHTML = activityItems.map(item => `
+        <div style="padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:rgba(255,255,255,0.03);">
+          <div style="font-weight:700; margin-bottom:4px;">${item.title}</div>
+          <div style="color:var(--muted); font-size:0.82rem;">${item.detail}</div>
+        </div>
+      `).join("");
+    }
+  } catch (err) {
+    console.error("Activity feed error:", err);
+  }
+
+  try {
+    const alertsRes = await fetch("/alerts/recent");
+    const alerts = await alertsRes.json();
+    const alertsList = document.getElementById("alerts-list");
+    if (alertsList) {
+      if (!Array.isArray(alerts) || alerts.length === 0) {
+        alertsList.innerHTML = '<div style="color:var(--muted);">No alerts yet.</div>';
+      } else {
+        alertsList.innerHTML = alerts.map(a => `
+          <div style="padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:rgba(255,255,255,0.03);">
+            <div style="font-weight:700; margin-bottom:4px;">${a.title}</div>
+            <div style="color:var(--muted); font-size:0.82rem; margin-bottom:4px;">${a.message}</div>
+            <div style="color:${a.severity === 'high' ? '#fb7185' : '#fbbf24'}; font-size:0.75rem;">${a.severity.toUpperCase()} • ${a.timestamp}</div>
+          </div>
+        `).join("");
+      }
+    }
+  } catch (err) {
+    console.error("Alerts error:", err);
+  }
+
+  try {
+    const versionsRes = await fetch("/model/versions");
+    const versionsPayload = await versionsRes.json();
+    const versionsList = document.getElementById("model-versions-list");
+    if (versionsList) {
+      const versions = Array.isArray(versionsPayload.versions) ? versionsPayload.versions : [];
+      if (versions.length === 0) {
+        versionsList.innerHTML = '<div style="color:var(--muted);">No model versions recorded.</div>';
+      } else {
+        versionsList.innerHTML = versions.map(v => `
+          <div style="padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:rgba(255,255,255,0.03);">
+            <div style="font-weight:700; margin-bottom:4px;">${v.name}</div>
+            <div style="color:var(--muted); font-size:0.82rem;">Version: ${v.version || 'n/a'} • Accuracy: ${v.accuracy ?? 'n/a'} • F1: ${v.f1 ?? 'n/a'}</div>
+          </div>
+        `).join("");
+      }
+    }
+  } catch (err) {
+    console.error("Model versions error:", err);
   }
 }
 
@@ -907,6 +1136,10 @@ function buildErrorDistChart(errors) {
 // ════════════════════════════════
 //  HISTORY ANALYSER
 // ════════════════════════════════
+function exportHistoryCSV() {
+  window.location.href = "/history/export";
+}
+
 async function loadAllHistory() {
   try {
     const res  = await fetch("/history/all");
@@ -985,6 +1218,151 @@ function renderHistoryRows(rows) {
       <td>${r.has_git_clone}</td>
       <td><span style="color:${probColor}; font-weight:700;">
         ${(prob * 100).toFixed(1)}%</span></td>
+      <td>${badge}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+// ════════════════════════════════
+//  JENKINS PREDICTION
+// ════════════════════════════════
+async function predictJenkins() {
+  const jenkinsUrl = document.getElementById("jenkins_url").value.trim();
+  const jobName    = document.getElementById("job_name").value.trim();
+  const user       = document.getElementById("jenkins_user").value.trim();
+  const token      = document.getElementById("jenkins_token").value.trim();
+  const resultEl   = document.getElementById("jenkins-result");
+
+  if (!jenkinsUrl || !jobName) {
+    alert("Please provide a Jenkins URL and Job Name.");
+    return;
+  }
+
+  resultEl.innerHTML = `<span style="color:var(--muted)">⏳ Fetching Jenkins build data…</span>`;
+  document.getElementById("jenkins-charts").style.display = "none";
+  lastJenkinsResults = null;
+
+  try {
+    const res = await fetch("/jenkins_predict", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jenkins_url: jenkinsUrl,
+        job_name: jobName,
+        user: user || null,
+        token: token || null,
+      }),
+    });
+    const data = await res.json();
+
+    if (data.error) {
+      resultEl.innerHTML = `<span style="color:var(--danger)">⚠️ ${data.error}</span>`;
+      return;
+    }
+
+    if (!data.results || data.results.length === 0) {
+      resultEl.innerHTML = `<span style="color:var(--warning)">⚠️ No builds found for job '${jobName}'.</span>`;
+      return;
+    }
+
+    const results = data.results;
+    const failures = results.filter(r => r.prediction === 1).length;
+    const color = failures > 0 ? "var(--danger)" : "var(--success)";
+
+    resultEl.innerHTML = `
+      <span style="color:${color}; font-weight:700;">
+        📊 ${failures} of ${results.length} recent builds predicted as FAILURE RISK
+      </span>
+      <span style="color:var(--muted); font-size:0.82rem; margin-left:12px;">
+        Job: ${data.job_name}
+      </span>`;
+
+    lastJenkinsResults = results;
+    lastJenkinsUrl = data.jenkins_url;
+    lastJenkinsJob = data.job_name;
+
+    document.getElementById("jenkins-charts").style.display = "block";
+    buildJenkinsCharts(results);
+    buildJenkinsTable(results);
+
+  } catch (err) {
+    resultEl.innerHTML = `<span style="color:var(--danger)">⚠️ Network error.</span>`;
+    console.error(err);
+  }
+}
+
+function buildJenkinsCharts(results) {
+  const labels = results.map(r => r.run_name || "Build");
+  const probs = results.map(r => parseFloat(r.probability));
+
+  const ctx1 = document.getElementById("jenkinsTrendChart");
+  if (jenkinsTrendChart) jenkinsTrendChart.destroy();
+  jenkinsTrendChart = new Chart(ctx1, {
+    type: "line",
+    data: {
+      labels,
+      datasets: [{
+        label: "Failure Probability",
+        data: probs,
+        borderColor: "#3b82f6",
+        backgroundColor: "rgba(59,130,246,0.08)",
+        borderWidth: 2,
+        tension: 0.4,
+        fill: true,
+        pointRadius: 6,
+        pointBackgroundColor: probs.map(p => p > 0.5 ? "#ef4444" : "#22c55e")
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      scales: { y: { min: 0, max: 1, ticks: { callback: v => (v * 100).toFixed(0) + "%" } } }
+    }
+  });
+
+  const statusCounts = {};
+  results.forEach(r => {
+    const s = r.conclusion || "unknown";
+    statusCounts[s] = (statusCounts[s] || 0) + 1;
+  });
+
+  const statusColors = { success: "#22c55e", failure: "#ef4444", cancelled: "#f59e0b", in_progress: "#3b82f6", unknown: "#64748b" };
+
+  const ctx2 = document.getElementById("jenkinsDoughnutChart");
+  if (jenkinsDoughChart) jenkinsDoughChart.destroy();
+  jenkinsDoughChart = new Chart(ctx2, {
+    type: "doughnut",
+    data: {
+      labels: Object.keys(statusCounts),
+      datasets: [{
+        data: Object.values(statusCounts),
+        backgroundColor: Object.keys(statusCounts).map(k => statusColors[k] || "#94a3b8"),
+        borderWidth: 2, hoverOffset: 8
+      }]
+    },
+    options: { responsive: true, maintainAspectRatio: false, cutout: "60%", plugins: { legend: { position: "bottom" } } }
+  });
+}
+
+function buildJenkinsTable(results) {
+  const tbody = document.getElementById("jenkins-tbody");
+  tbody.innerHTML = "";
+  results.forEach((r, i) => {
+    const prob = parseFloat(r.probability);
+    const isRisk = r.prediction === 1;
+    const badge = isRisk ? `<span class="badge badge-failure">🔴 FAILURE</span>` : `<span class="badge badge-safe">🟢 SAFE</span>`;
+    const statusBadge =
+      r.conclusion === "success" ? `<span class="badge badge-safe">${r.conclusion}</span>`
+      : r.conclusion === "failure" ? `<span class="badge badge-failure">${r.conclusion}</span>`
+      : `<span class="badge badge-unknown">${r.conclusion || "unknown"}</span>`;
+
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td style="color:var(--muted)">${i + 1}</td>
+      <td>${r.run_name || "Build"}</td>
+      <td>${statusBadge}</td>
+      <td style="font-weight:700; color:${isRisk ? "#ef4444" : "#22c55e"}">
+        ${(prob * 100).toFixed(1)}%
+      </td>
       <td>${badge}</td>`;
     tbody.appendChild(tr);
   });

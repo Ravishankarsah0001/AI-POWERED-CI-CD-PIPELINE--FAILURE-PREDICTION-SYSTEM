@@ -1,12 +1,16 @@
-version: "3.9"
 services:
   app:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: ci-cd-dashboard
     ports:
       - "5000:5000"
-    environment:
-      HOST: 0.0.0.0
-      PORT: 5000
-      DEBUG: "0"
+    volumes:
+      # Persist the database, user file, and settings
+      - ./predictions.db:/app/predictions.db
+      - ./users.json:/app/users.json
+      - ./settings.json:/app/settings.json
+    env_file:
+      - .env
     restart: unless-stopped
