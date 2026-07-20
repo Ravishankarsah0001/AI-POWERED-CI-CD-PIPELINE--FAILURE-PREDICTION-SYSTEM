@@ -2,15 +2,16 @@
 
 Flask web app that predicts CI/CD pipeline failures, explains the result, stores prediction history, and visualizes model performance with interactive charts.
 
-## What the final build includes
+## Features
 
-- Manual failure prediction with risk breakdown and suggestions
-- GitHub workflow analysis for public repositories
-- Jenkins build analysis with real log parsing support
-- Prediction history with filtering and sorting
-- Analytics charts with animations and downloadable exports
-- Model dashboard with comparison metrics and diagnostic charts
-- Login-protected dashboard with SQLite-backed history
+- **Manual Prediction:** Get instant failure risk analysis with explanations, root cause, and actionable suggestions.
+- **GitHub Integration:** Analyze recent workflow runs from any public or private GitHub repository.
+- **Jenkins Integration:** Connect to a Jenkins instance to analyze build history using real-time log parsing.
+- **Historical Analytics:** View trends, failure rates, and probability distributions over time.
+- **Prediction History:** A searchable and sortable log of all predictions made by the system.
+- **Model Diagnostics:** An in-depth dashboard to compare ML models, view ROC curves, confusion matrices, and feature importance.
+- **Secure Authentication:** A login-protected dashboard with user sessions managed by Flask-Login.
+- **Containerized Deployment:** Easily run the entire application using Docker Compose.
 
 ## Current validated model output
 
@@ -63,6 +64,9 @@ That will usually reduce failure recall, so it is a trade-off rather than a free
 │   ├── github_integration.py
 │   ├── jenkins_integration.py
 │   └── real_log_parser.py
+│   ├── github_history_ingester.py
+│   ├── jenkins_history_ingester.py
+│   └── import_historical_data.py
 ├── data/
 │   └── processed/dataset.csv
 ├── models/
@@ -109,8 +113,9 @@ If `SECRET_KEY` is missing, the app will generate a temporary one, but sessions 
 
 ### Train or refresh the model
 
+This step is crucial as it generates the `model.pkl` file the application needs.
+
 ```bash
-python data/generate_dataset.py
 python src/train_model.py
 ```
 
